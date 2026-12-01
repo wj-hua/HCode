@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { expect, it, vi } from "vitest";
 import type { CollaborationSnapshot } from "../../../shared/collaboration.js";
 import { nativeFixture } from "./nativeFixture.js";
-import { PROFILE_RESEARCH_FILES } from "./profileResearchFixture.js";
+import {
+  PROFILE_RESEARCH_FILES,
+  writeProfileResearchFixture,
+} from "./profileResearchFixture.js";
 it.skipIf(
   !process.env.HCODE_NATIVE_EXPERT_PROFILE_RUN ||
     !process.env.HCODE_NATIVE_EVIDENCE_DIR,
@@ -26,12 +29,8 @@ it.skipIf(
       isAbsolute(offset)
     )
       throw new Error("只能恢复自有原生验收临时目录");
-    await mkdir(root, { recursive: true });
-    await cp(
-      "/Users/geraldgan/Documents/Codex/2026-10-11/hcode-s3b-ui-fixture",
-      project,
-      { recursive: true },
-    );
+    await mkdir(project, { recursive: true });
+    await writeProfileResearchFixture(project);
     await cp(join(archive, id), join(root, "records", id), { recursive: true });
     const fixture = await nativeFixture(
       "hcode-native-s3b-recovery",
