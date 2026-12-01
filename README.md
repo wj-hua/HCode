@@ -60,7 +60,18 @@ pnpm dev          # 开发模式（Vite HMR + 主进程自动重启）
 pnpm typecheck    # 类型检查
 pnpm test         # 单元测试（vitest：各 CLI 投影器、附件清单）
 pnpm dist         # 打包 release/HCode-<版本>-arm64.dmg（本地未签名）
+pnpm install:app  # 本机 ARM64 构建并安装到 /Applications/HCode.app
 ```
+
+开发及 AI 安装约定见 [开发规范](docs/development.md)。
+
+本机更新统一使用 `pnpm install:app`，请先保存工作，并在 HCode 之外的系统终端执行。命令在 `~/Library/Caches/HCode-installer.noindex` 内临时打包，验证应用标识、版本、文件内容、权限和链接后，正常退出 HCode 并替换 `/Applications/HCode.app`。退出失败不会强制结束进程；切换或落盘校验失败会恢复安装前状态，恢复也失败时会报出保留的恢复目录。安装完成后可从「应用程序」打开 HCode。
+
+旧版只以 ZIP 保存到 `~/Library/Application Support/HCode-install-backups`，成功安装后保留最近 2 份本工具创建的备份；安装成功或正常失败都会清理本次临时构建产物。应用用户资料及原生 CLI 会话不参与复制、删除或迁移。已有 `release` 构建副本、`HCode-Updates` 和 `HCode-update-backups` 等历史目录不会自动清理，需另行核对处理。
+
+`pnpm install:app --verify-only` 只构建及校验安装包并清理临时产物，不退出或替换正式应用；`--help` 查看说明。`pnpm dist` 仍用于生成分发 DMG，不执行本机安装。请勿为每次更新创建新的裸 `.app` 备份或自定义 `release/<任务名>` 安装目录，以免系统搜索重复收录。
+
+安装命令使用跨工作区的 `install.lock` 防止同时替换。若被强制中断后提示已有锁，先核对锁文件中的 PID 已结束，再清除报出的锁文件；不要在安装进行时删锁。强制中断可能留下 `.noindex` 暂存目录，先确认正式 App 是否完整，并按恢复目录或 ZIP 备份恢复，不能直接批量删除。
 
 开发调试：`HCODE_CDP_PORT=9229 pnpm dev` 开启远程调试端口；`HCODE_DEBUG=1` 打印 claude 子进程 stderr。
 

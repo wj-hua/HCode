@@ -11,6 +11,7 @@
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build.mjs",
     "dist": "node scripts/build.mjs && electron-builder --config electron-builder.config.cjs --mac --arm64 --publish never",
+    "install:app": "node scripts/install-app.mjs",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "test": "node scripts/build-validation-runtime.mjs && vitest run"
   },

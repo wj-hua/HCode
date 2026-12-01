@@ -9,7 +9,7 @@ export default defineConfig({
     alias: { "@hcode/shared": r("./src/shared"), "@": r("./src/renderer/zcode"), "@app": r("./src/renderer/app") },
   },
   test: {
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "scripts/**/*.test.mjs"],
     environment: "node",
   },
 });
