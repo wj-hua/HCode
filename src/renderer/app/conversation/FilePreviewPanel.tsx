@@ -3,7 +3,6 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { MermaidBlock } from "@/components/ai-elements/mermaid-block.js";
 import { MessageResponse } from "@/components/ai-elements/message.js";
 import { Button } from "@/components/ui/button.js";
-import { CodeViewer } from "@/components/ui/code-viewer.js";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -31,6 +30,7 @@ import { hcode, isRemote } from "../bridge";
 import { errorMessage } from "../store/appStore";
 import { useUiStore } from "../store/uiStore";
 import { useFilePreview } from "./FilePreviewContext";
+import { FileSourcePreview } from "./FileSourcePreview";
 import { SidePanel } from "./SidePanel";
 import { HtmlPreviewContent } from "./HtmlPreviewContent";
 
@@ -73,7 +73,8 @@ export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource
     mq.addEventListener("change", update);
     return () => mq.removeEventListener("change", update);
   }, []);
-  const previewTheme = (theme === "system" ? systemDark : resolveTheme(theme) === "dark") ? settings.darkTheme : settings.lightTheme;
+  const mode = theme === "system" ? (systemDark ? "dark" : "light") : resolveTheme(theme);
+  const previewTheme = mode === "dark" ? settings.darkTheme : settings.lightTheme;
   const wrapLongLines = wrapOverride ?? settings.wrapLongLines;
   const path = source.path;
   const workspacePath = source.workspacePath ?? preview?.workspacePath;
@@ -104,7 +105,7 @@ export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource
     }
   };
   const content = source.type === "text" ? source.content : result?.kind === "text" ? result.content : undefined;
-  const language = source.type === "text" ? source.language : inferCodeLanguage(path, content);
+  const language = source.type === "text" ? source.language : inferCodeLanguage(path, content ?? patch ?? undefined);
   const canToggleMarkdown = content !== undefined && language === "markdown";
   const canToggleSvg = content !== undefined && isSvgPath(path);
   const canToggleWrap = content !== undefined && !isMermaidLanguage(language)
@@ -117,7 +118,7 @@ export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource
       return <p role="status" className="p-4 text-ui-sm text-foreground-subtle">工具内容超过 256 KiB 预览上限。{path ? "请用默认应用打开文件。" : "请在工具卡片中查看。"}</p>;
     }
     if (patch) {
-      return <HighlightedLightweightDiffPreview codePreviewSettings={settings} language={inferCodeLanguage(path)} lines={lines} path={path} theme={previewTheme} />;
+      return <HighlightedLightweightDiffPreview codePreviewSettings={settings} language={language} lines={lines} path={path} theme={previewTheme} />;
     }
     if (result?.kind === "missing") {
       return <div className="space-y-2 p-4"><p>文件不存在或无法访问。</p>
@@ -163,7 +164,7 @@ export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource
     if (isMermaidLanguage(language)) {
       return <div className="p-4"><MermaidBlock code={content} theme={theme} className="rounded-xl border border-border" /></div>;
     }
-    return <CodeViewer code={content} language={language} theme={previewTheme} showLineNumbers={settings.showLineNumbers} wrapLongLines={wrapLongLines} fontSizePx={settings.fontSizePx} />;
+    return <FileSourcePreview code={content} language={language} mode={mode} showLineNumbers={settings.showLineNumbers} wrapLongLines={wrapLongLines} fontSizePx={settings.fontSizePx} />;
   };
 
   const title = breadcrumb ? (

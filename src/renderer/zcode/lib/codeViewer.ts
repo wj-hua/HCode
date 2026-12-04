@@ -1,5 +1,8 @@
 /* eslint-disable max-lines -- codeViewer 集中维护文件、文本、图片和 diff 预览提取；本次只收敛 tool identity，不顺手拆文件以免扩大回归面。 */
+import { getFiletypeFromFileName } from "@pierre/diffs";
 import type { BundledLanguage } from "shiki";
+import { bundledLanguages } from "shiki/langs";
+import { ARKTS_LANGUAGE } from "@/lib/arktsLanguage.js";
 import { getMediaPreviewFormat, type MediaPreviewKind } from "@zcode/shared";
 import type { TaskChatToolCall as ChatToolCall } from "@/lib/taskChatMessageTypes.js";
 import type { CodeViewerWorkspaceScope } from "@/lib/codeViewerWorkspaceScope.js";
@@ -47,12 +50,15 @@ export interface CodeReviewCodeViewerSource extends CodeViewerWorkspaceScope {
   review: CodeReviewAnchor;
 }
 
+export type CodeSyntaxLanguage = BundledLanguage | typeof ARKTS_LANGUAGE.id;
+export type CodePreviewLanguage = CodeSyntaxLanguage | "text";
+
 export interface TextCodeViewerSource extends CodeViewerWorkspaceScope {
   type: "text";
   title: string;
   path?: string;
   content: string;
-  language: BundledLanguage;
+  language: CodePreviewLanguage;
 }
 
 export interface PatchCodeViewerSource extends CodeViewerWorkspaceScope {
@@ -115,40 +121,16 @@ export type CodeViewerSource =
   | PdfCodeViewerSource
   | PptxCodeViewerSource;
 
-const EXTENSION_TO_LANGUAGE: Record<string, BundledLanguage> = {
-  bash: "bash",
-  c: "c",
-  cc: "cpp",
-  cpp: "cpp",
-  css: "css",
-  diff: "diff",
-  go: "go",
-  h: "c",
-  htm: "html",
-  html: "html",
-  java: "java",
-  js: "javascript",
-  json: "json",
-  jsx: "jsx",
-  md: "markdown",
-  mermaid: "mermaid",
-  mmd: "mermaid",
-  mjs: "javascript",
-  py: "python",
-  rb: "ruby",
-  rs: "rust",
-  sh: "bash",
-  sql: "sql",
-  svg: "xml",
-  text: "log",
-  toml: "toml",
-  ts: "typescript",
-  tsx: "tsx",
-  txt: "log",
-  xml: "xml",
-  yaml: "yaml",
-  yml: "yaml",
-};
+// 只覆盖与预览器默认映射不同的后缀。.m 在库内指向 Wolfram，HCode 优先展示 Objective-C。
+const PREVIEW_LANGUAGE_OVERRIDES = new Map<string, CodeSyntaxLanguage>([
+  [ARKTS_LANGUAGE.extension, ARKTS_LANGUAGE.id],
+  ["m", "objective-c"],
+  ["sh", "bash"],
+  ["bash", "bash"],
+  ["svg", "xml"],
+]);
+// .h 为 C 和 Objective-C 共用；也接受统一补丁的行前缀，文件和审查入口遵守同一规则。
+const OBJECTIVE_C_HEADER_DECLARATION = /^[+-]?[\t ]*(?:#[\t ]*import[\t ]*[<"]|@(?:class|protocol|interface|property|end|import)\b)/m;
 
 const IMAGE_EXTENSION_TO_MEDIA_TYPE: Record<string, string> = {
   apng: "image/apng",
@@ -264,13 +246,20 @@ function resolveViewerPath(rawPath: string | undefined, workspacePath: string) {
   return joinFilePath(workspacePath, decodedPath);
 }
 
-export function inferCodeLanguage(path?: string, contentHint?: string): BundledLanguage {
+/** 优先使用文件语法。没有已知文件类型的工具输出仍可通过 shebang 或补丁头识别。 */
+export function inferCodeLanguage(path?: string, contentHint?: string): CodePreviewLanguage {
   if (path) {
-    const leaf = getPathLeaf(path);
-    const extension = leaf.includes(".") ? leaf.split(".").pop()?.toLowerCase() : undefined;
-    if (extension && EXTENSION_TO_LANGUAGE[extension]) {
-      return EXTENSION_TO_LANGUAGE[extension];
+    const leaf = getPathLeaf(path).replace(/\.[^.]+$/, (suffix) => suffix.toLowerCase());
+    const extension = leaf.includes(".") ? leaf.slice(leaf.lastIndexOf(".") + 1) : "";
+    if (extension === "h") {
+      return contentHint && OBJECTIVE_C_HEADER_DECLARATION.test(contentHint) ? "objective-c" : "c";
     }
+    const override = PREVIEW_LANGUAGE_OVERRIDES.get(extension);
+    if (override) return override;
+
+    const language = getFiletypeFromFileName(leaf);
+    if (Object.hasOwn(bundledLanguages, language)) return language as BundledLanguage;
+    if (extension === "txt" || extension === "text") return "text";
   }
 
   if (contentHint?.startsWith("#!/")) {
@@ -287,7 +276,7 @@ export function inferCodeLanguage(path?: string, contentHint?: string): BundledL
     return "diff";
   }
 
-  return "log";
+  return "text";
 }
 
 export function inferImageMediaType(path?: string): string | null {

@@ -1,6 +1,12 @@
-import type { HighlighterTypes } from "@pierre/diffs";
+import { getCustomExtensionsMap, registerCustomLanguage, type HighlighterTypes } from "@pierre/diffs";
 import type { WorkerInitializationRenderOptions } from "@pierre/diffs/react";
 import type { BundledTheme } from "shiki";
+import { ARKTS_LANGUAGE, loadArktsGrammar } from "@/lib/arktsLanguage.js";
+
+// 注册加载器供文件与按路径识别语言的 diff 使用；热更新时保留已注册的同一语言。
+if (getCustomExtensionsMap()[ARKTS_LANGUAGE.extension] !== ARKTS_LANGUAGE.id) {
+  registerCustomLanguage(ARKTS_LANGUAGE.id, loadArktsGrammar, [ARKTS_LANGUAGE.extension]);
+}
 
 /**
  * @pierre/diffs 默认使用 shiki 的 JavaScript 正则引擎（shiki-js）。该引擎把 TextMate

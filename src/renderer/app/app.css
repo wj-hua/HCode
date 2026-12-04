@@ -26,6 +26,14 @@
   --file-preview-panel-width: clamp(20rem, var(--collaboration-preferred-width, 30rem), calc(100% - 22.5rem));
 }
 .file-preview-side-panel { width: 50%; }
+/* 源码、行号和末行下方使用同一编辑器底色。自定义属性可穿透代码组件的 Shadow DOM。 */
+.file-source-preview {
+  --color-background: light-dark(#fff, #1e1e1e);
+  --file-source-secondary: light-dark(#616161, #969696);
+  --diffs-fg-number-override: var(--file-source-secondary);
+  --diffs-line-height: 1.65;
+  background-color: var(--color-background);
+}
 @container collaboration-workspace (min-width: 42.5rem) {
   .file-preview-side-panel { width: var(--file-preview-panel-width); }
 }

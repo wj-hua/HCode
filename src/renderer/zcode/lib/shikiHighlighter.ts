@@ -1,5 +1,8 @@
-import type { BundledLanguage, BundledTheme, HighlighterGeneric, ThemedToken } from "shiki";
-import { bundledLanguages, bundledLanguagesInfo, createHighlighter } from "shiki";
+import type { BundledLanguage, BundledTheme, ThemedToken } from "shiki";
+import { bundledLanguages, bundledLanguagesInfo, bundledThemes, createBundledHighlighter } from "shiki";
+import { createOnigurumaEngine } from "shiki/engine/oniguruma";
+import { ARKTS_LANGUAGE, loadArktsGrammar } from "@/lib/arktsLanguage.js";
+import type { CodeSyntaxLanguage } from "@/lib/codeViewer.js";
 import { logger } from "@/logger.js";
 import { uiMemoryDiagnosticsRegistry } from "@/lib/memoryDiagnostics.js";
 
@@ -9,7 +12,13 @@ export interface TokenizedCode {
   bg: string;
 }
 
-const bundledLanguageIds = new Set(Object.keys(bundledLanguages));
+const previewLanguages = { ...bundledLanguages, [ARKTS_LANGUAGE.id]: loadArktsGrammar };
+const supportedLanguageIds = new Set(Object.keys(previewLanguages));
+const createHighlighter = createBundledHighlighter({
+  langs: previewLanguages,
+  themes: bundledThemes,
+  engine: () => createOnigurumaEngine(import("shiki/wasm")),
+});
 const bundledLanguageAliases = new Map(
   bundledLanguagesInfo.flatMap((info) =>
     (info.aliases ?? []).map((alias) => [alias, info.id] as const),
@@ -32,31 +41,28 @@ export function shouldUseSyntaxHighlighting(language: string): boolean {
     return false;
   }
 
-  return bundledLanguageIds.has(candidate) || bundledLanguageAliases.has(candidate);
+  return supportedLanguageIds.has(candidate) || bundledLanguageAliases.has(candidate);
 }
 
-function normalizeCodeLanguage(language: string): BundledLanguage {
+function normalizeCodeLanguage(language: string): CodeSyntaxLanguage {
   const candidate = language.trim().toLowerCase();
   if (!candidate) {
     return FALLBACK_CODE_LANGUAGE;
   }
 
   const alias = bundledLanguageAliases.get(candidate);
-  if (alias && bundledLanguageIds.has(alias)) {
+  if (alias && supportedLanguageIds.has(alias)) {
     return alias as BundledLanguage;
   }
 
-  if (bundledLanguageIds.has(candidate)) {
-    return candidate as BundledLanguage;
+  if (supportedLanguageIds.has(candidate)) {
+    return candidate as CodeSyntaxLanguage;
   }
 
   return FALLBACK_CODE_LANGUAGE;
 }
 
-const highlighterCache = new Map<
-  string,
-  Promise<HighlighterGeneric<BundledLanguage, BundledTheme>>
->();
+const highlighterCache = new Map<string, ReturnType<typeof createHighlighter>>();
 const tokensCache = new Map<string, TokenizedCode>();
 const subscribers = new Map<string, Set<(result: TokenizedCode) => void>>();
 // 内存诊断计数器：tokensCache 目前无淘汰，是审计里
@@ -78,15 +84,15 @@ const getResolvedCodeTheme = (theme?: BundledTheme): BundledTheme => {
   return "github-light";
 };
 
-const getCodeTokensCacheKey = (code: string, language: BundledLanguage, theme: BundledTheme) => {
+const getCodeTokensCacheKey = (code: string, language: CodeSyntaxLanguage, theme: BundledTheme) => {
   const start = code.slice(0, 100);
   const end = code.length > 100 ? code.slice(-100) : "";
   return `${theme}:${language}:${code.length}:${start}:${end}`;
 };
 const getHighlighter = (
-  language: BundledLanguage,
+  language: CodeSyntaxLanguage,
   theme: BundledTheme,
-): Promise<HighlighterGeneric<BundledLanguage, BundledTheme>> => {
+): ReturnType<typeof createHighlighter> => {
   const cacheKey = `${theme}:${language}`;
   const cached = highlighterCache.get(cacheKey);
   if (cached) {

@@ -6,7 +6,11 @@ interface CodePreviewThemeOption {
   label: string;
 }
 
+export const VSCODE_FILE_THEMES = { light: "light-plus", dark: "dark-plus" } as const satisfies Record<"light" | "dark", BundledTheme>;
+
 export const CODE_PREVIEW_THEME_OPTIONS: CodePreviewThemeOption[] = [
+  { value: VSCODE_FILE_THEMES.light, label: "VS Code Light+" },
+  { value: VSCODE_FILE_THEMES.dark, label: "VS Code Dark+" },
   { value: "github-light", label: "GitHub Light" },
   { value: "github-dark", label: "GitHub Dark" },
   { value: "vitesse-light", label: "Vitesse Light" },
@@ -20,6 +24,7 @@ export const CODE_PREVIEW_THEME_OPTIONS: CodePreviewThemeOption[] = [
 ];
 
 const DARK_CODE_PREVIEW_THEMES: readonly BundledTheme[] = [
+  VSCODE_FILE_THEMES.dark,
   "github-dark",
   "vitesse-dark",
   "min-dark",
