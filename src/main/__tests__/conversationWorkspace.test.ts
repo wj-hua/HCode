@@ -54,3 +54,27 @@ describe("非项目对话工作目录", () => {
     expect(new AppStore(dataDirectory).projects.manual).toEqual(["/user/project"]);
   });
 });
+
+it("最近会话按最后活动跨工作区取十条，同时保留各项目完整的会话数量", async () => {
+  const directory = await createDataDirectory();
+  const workspace = new ConversationWorkspace(directory);
+  const store = new AppStore(directory);
+  const projectPath = join(directory, "project");
+  const pinnedPath = join(directory, "pinned");
+  store.updateProjects((preferences) => ({
+    ...preferences, manual: [pinnedPath, projectPath], pinned: [pinnedPath], ordered: true,
+  }));
+  const history: SessionSummary[] = Array.from({ length: 12 }, (_, index) => ({
+    id: String(index), agent: "codex", projectPath, title: `会话 ${index}`, createdAt: 0, updatedAt: index + 1,
+  }));
+  const nonProject = { ...history[0]!, agent: "agy" as const, projectPath: workspace.path, updatedAt: 13 };
+  const pinned = { ...history[0]!, agent: "claude" as const, projectPath: pinnedPath };
+  const outside = { ...history[0]!, projectPath: join(directory, "removed"), updatedAt: 20 };
+
+  const projects = buildProjects([...history, nonProject, pinned, outside], store, workspace.path);
+  expect(projects.map((project) => project.path)).toEqual([pinnedPath, projectPath, workspace.path]);
+  expect(projects.flatMap((project) => project.recentSessions ?? [])).toEqual([
+    ...history.slice(3).reverse(), nonProject,
+  ]);
+  expect(projects.find((project) => project.path === projectPath)?.sessionCount).toBe(history.length);
+});

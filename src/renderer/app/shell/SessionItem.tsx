@@ -1,3 +1,4 @@
+// 项目与最近分栏复用同一会话行，打开、运行状态和上下文菜单都跟随原会话。
 import { presentationTitle } from "@hcode/shared/collaborationPresentation";
 import { usePresentationStore } from "../collaboration/presentationStore";
 import { LoaderIcon, PinIcon, PinOffIcon, SquareTerminalIcon } from "lucide-react";
@@ -30,7 +31,7 @@ import { conversationToMarkdown, markdownFileName } from "../exportMarkdown";
 import { formatCompactRelativeTime } from "../format";
 import { errorMessage, useAppStore } from "../store/appStore";
 
-export function SessionItem({ session }: { session: SessionSummary }) {
+export function SessionItem({ session, projectName }: { session: SessionSummary; projectName?: string }) {
   const entries = usePresentationStore(state => state.entries);
   const displayTitle = presentationTitle(session.title, { agent: session.agent, projectPath: session.projectPath, sessionId: session.id }, entries);
   const openSession = useAppStore((state) => state.openSession);
@@ -39,7 +40,7 @@ export function SessionItem({ session }: { session: SessionSummary }) {
   const setSessionPinned = useAppStore((state) => state.setSessionPinned);
   const pinned = useAppStore((state) => state.settings.pinnedSessions.includes(sessionPinKey(session)));
   const conversation = useAppStore((state) =>
-    Object.values(state.conversations).find((conv) => conv.agent === session.agent && conv.sessionId === session.id),
+    Object.values(state.conversations).find((conv) => conv.agent === session.agent && conv.sessionId === session.id && conv.projectPath === session.projectPath),
   );
   const isActive = useAppStore(
     (state) => state.activeViewId !== null && state.activeViewId === conversation?.viewId,
@@ -79,6 +80,7 @@ export function SessionItem({ session }: { session: SessionSummary }) {
         <ContextMenuTrigger asChild>
           <li
             data-task-item-key={session.id}
+            aria-current={isActive ? "page" : undefined}
             tabIndex={0}
             onClick={() => !renaming && void openSession(session)}
             onKeyDown={(event) => {
@@ -89,7 +91,7 @@ export function SessionItem({ session }: { session: SessionSummary }) {
               }
             }}
             className={cn(
-              "group/task-item flex cursor-pointer items-center gap-2 rounded-lg py-1 pl-2.5 pr-1 transition-[background-color,border-color,box-shadow]",
+              "group/task-item flex cursor-pointer items-center gap-2 rounded-lg py-1 pl-2.5 pr-1 transition-[background-color,border-color,box-shadow] focus-visible:ring-2 focus-visible:ring-ring",
               isActive ? "bg-selected" : "hover:bg-surface-hover",
             )}
           >
@@ -139,6 +141,9 @@ export function SessionItem({ session }: { session: SessionSummary }) {
                   </span>
                 ) : null}
               </div>
+              {projectName && (
+                <span className="truncate text-ui-xs text-foreground-subtle" title={session.projectPath}>{projectName}</span>
+              )}
             </div>
           </li>
         </ContextMenuTrigger>

@@ -88,6 +88,8 @@ export interface Project {
   name: string;
   lastActiveAt: number;
   sessionCount: number;
+  /** 侧栏全局最近会话中属于本工作区的摘要，随项目索引刷新。 */
+  recentSessions?: SessionSummary[];
   pinned: boolean;
   exists: boolean;
 }

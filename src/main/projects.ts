@@ -4,6 +4,8 @@ import { basename } from "node:path";
 import type { Project, SessionSummary } from "../shared/types.js";
 import type { AppStore } from "./appStore.js";
 
+const RECENT_SESSION_LIMIT = 10;
+
 export function buildProjects(sessions: readonly SessionSummary[], store: AppStore, conversationPath: string): Project[] {
   const { pinned, manual } = store.projects;
   const byPath = new Map<string, Project>(
@@ -29,11 +31,19 @@ export function buildProjects(sessions: readonly SessionSummary[], store: AppSto
     exists: existsSync(conversationPath),
   };
 
+  const visible: { project: Project; session: SessionSummary }[] = [];
   for (const session of sessions) {
     const project = session.projectPath === conversationPath ? conversation : byPath.get(session.projectPath);
     if (!project) continue;
     project.sessionCount += 1;
     project.lastActiveAt = Math.max(project.lastActiveAt, session.updatedAt);
+    visible.push({ project, session });
+  }
+
+  // 共用项目索引的一次读取，折叠项目也能入选；桌面和远程侧栏都只传全局前十条摘要。
+  visible.sort((left, right) => right.session.updatedAt - left.session.updatedAt);
+  for (const { project, session } of visible.slice(0, RECENT_SESSION_LIMIT)) {
+    (project.recentSessions ??= []).push(session);
   }
 
   // 旧版本按活动时间排序，切换到手动顺序时先按当时的活动时间落一次，避免列表突然变样

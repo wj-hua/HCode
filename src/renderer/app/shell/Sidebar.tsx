@@ -1,9 +1,7 @@
-// 侧边栏：项目列表 + 会话历史。行样式照 ZCode WorkspaceSidebarItem / TaskListItem。
+// 侧边栏组合最近会话、项目列表与非项目对话。行样式照 ZCode WorkspaceSidebarItem / TaskListItem。
 import { groupCollaborationSessions, presentationTitle, collaborationGroupMatchesQuery } from "@hcode/shared/collaborationPresentation";
 import { usePresentationStore } from "../collaboration/presentationStore";
 import {
-  ChevronDownIcon,
-  ChevronRightIcon,
   FolderIcon,
   PanelLeftIcon,
   PlusIcon,
@@ -26,7 +24,7 @@ import { SortableContext } from "@dnd-kit/sortable";
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button.js";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.js";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible.js";
 import { ScrollFadeViewport } from "@/components/ui/scroll-fade-viewport.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { cn } from "@/components/lib/utils.js";
@@ -40,9 +38,8 @@ import { isRemote } from "../bridge";
 import { RunningTasks } from "./RunningTasks";
 import { RefreshSessionListButton } from "./RefreshButtons";
 import { ConversationSection } from "./ConversationSection";
-
-const SECTION_CHEVRON_CLASS =
-  "size-3.5 shrink-0 opacity-0 transition-opacity group-hover/purpose-section:opacity-100 group-focus-within/purpose-section:opacity-100";
+import { RecentSessionsSection } from "./RecentSessionsSection";
+import { SidebarSectionTrigger } from "./SidebarSectionTrigger";
 
 /** 拖动时跟随鼠标的项目头，照 ZCode WorkspaceDragOverlay。 */
 function ProjectDragOverlay({ name, width }: { name: string; width: number | null }) {
@@ -58,7 +55,6 @@ function ProjectDragOverlay({ name, width }: { name: string; width: number | nul
 }
 
 export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }) {
-  const [sectionOpen, setSectionOpen] = useState(true);
   const [dragPath, setDragPath] = useState<string | null>(null);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   // 移动 8px 才开始拖动，普通点击仍是展开/收起
@@ -158,22 +154,11 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }) {
       <ScrollFadeViewport style={{ overflowAnchor: "none" }}>
         <div className="flex min-h-0 flex-col gap-3 px-2">
           <RunningTasks />
+          <RecentSessionsSection projects={projects} query={query} />
           <section aria-label="项目" className="group/purpose-section relative">
-            <Collapsible open={sectionOpen} onOpenChange={setSectionOpen}>
+            <Collapsible defaultOpen>
               <div className="flex h-7 min-w-0 items-center">
-                <CollapsibleTrigger asChild>
-                  <button
-                    type="button"
-                    className="flex h-7 min-w-0 flex-1 items-center gap-1 px-2.5 text-left text-ui-base font-medium text-foreground-subtlest outline-none transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30"
-                  >
-                    <span className="min-w-0 truncate">项目</span>
-                    {sectionOpen ? (
-                      <ChevronDownIcon aria-hidden="true" className={SECTION_CHEVRON_CLASS} />
-                    ) : (
-                      <ChevronRightIcon aria-hidden="true" className={SECTION_CHEVRON_CLASS} />
-                    )}
-                  </button>
-                </CollapsibleTrigger>
+                <SidebarSectionTrigger title="项目" />
                 <div className={cn("flex shrink-0 items-center pr-1.5 transition-opacity", !isRemote && "opacity-0 group-hover/purpose-section:opacity-100 group-focus-within/purpose-section:opacity-100")}>
                   <ControlHintTooltip title="添加项目">
                     <Button
