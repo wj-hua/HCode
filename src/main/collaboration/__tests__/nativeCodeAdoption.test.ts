@@ -21,10 +21,14 @@ it.skipIf(process.env.HCODE_NATIVE_ADOPTION !== "1")(
     const recovery = process.env.HCODE_NATIVE_ADOPTION_RECOVERY;
     let restoredRoot: string | undefined;
     if (recovery) {
-      const archive = join(
-        "/Users/geraldgan/Documents/Codex/2026-10-11/hcode-native-s5b",
-        recovery,
-      );
+      const archiveRoot =
+        process.env.HCODE_NATIVE_ADOPTION_ARCHIVE ??
+        process.env.HCODE_NATIVE_EVIDENCE_DIR;
+      if (!archiveRoot)
+        throw new Error(
+          "恢复模式需要设置 HCODE_NATIVE_ADOPTION_ARCHIVE 或 HCODE_NATIVE_EVIDENCE_DIR",
+        );
+      const archive = join(archiveRoot, recovery);
       const saved = JSON.parse(
         await readFile(join(archive, "run.json"), "utf8"),
       );

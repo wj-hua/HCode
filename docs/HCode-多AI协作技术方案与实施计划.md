@@ -541,7 +541,7 @@ S1b 的依赖、边界与验收统一见第 11 节。它增加 Codex 发起能�
 
 HCode 已有 Antigravity Provider；个人订阅通过该 Provider 运行 Gemini 模型。模型与后端分开：任务选择 `agent="agy"`，model 使用 Provider 返回、当前账号有权访问的 Gemini modelId。界面同时展示“Antigravity / Gemini 模型”，避免将 CLI、模型和订阅资格混为一谈。
 
-本机 agy 1.3.3 已安装到 `/Users/geraldgan/.local/bin/agy`。S4 已验证当前认证、实时模型列表、stream-json 回合、受限 MCP 读取、取消，以及真实委派/审查/修订闭环；Gemini 研究执行和独立代码审查均可用。模型列表和真实额度分别判断，其他平台/版本不自动准入。个人 Pro/Ultra 的 Gemini CLI 服务资格已停止，不能把本机 gemini 0.36.0 / --acp 参数存在当成这一路可用。[Google 官方资格变更](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals)
+本机 agy 1.3.3 已安装到 `~/.local/bin/agy`。S4 已验证当前认证、实时模型列表、stream-json 回合、受限 MCP 读取、取消，以及真实委派/审查/修订闭环；Gemini 研究执行和独立代码审查均可用。模型列表和真实额度分别判断，其他平台/版本不自动准入。个人 Pro/Ultra 的 Gemini CLI 服务资格已停止，不能把本机 gemini 0.36.0 / --acp 参数存在当成这一路可用。[Google 官方资格变更](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals)
 
 最小端到端链路：
 
@@ -749,15 +749,15 @@ Codex 原生 Agent 配置与 Claude/Gemini 的工具、权限和执行协议并�
 
 - 已有 `/opt/homebrew/bin/gemini`，版本 0.36.0，仅证明命令存在。
 - 已有 `/Applications/Antigravity.app` 桌面应用。
-- 当前 PATH 与常见 CLI 安装位置未找到 agy；`/Users/geraldgan/.local/bin/agy` 不存在。HCode 未找到 agy 的截图与此一致。
+- 当前 PATH 与常见 CLI 安装位置未找到 agy；`~/.local/bin/agy` 不存在。HCode 未找到 agy 的截图与此一致。
 
-Antigravity CLI 需单独安装，官方 macOS 默认目标为 `~/.local/bin/agy`，此用户对应 `/Users/geraldgan/.local/bin/agy`。安装后再验证版本、账号认证与真实回合，不能将桌面 App 路径或 gemini 路径填入 HCode 的 agy 设置。[官方安装说明](https://www.antigravity.google/docs/cli/install/)
+Antigravity CLI 需单独安装，官方 macOS 默认目标为 `~/.local/bin/agy`。安装后再验证版本、账号认证与真实回合，不能将桌面 App 路径或 gemini 路径填入 HCode 的 agy 设置。[官方安装说明](https://www.antigravity.google/docs/cli/install/)
 
 计划调整：针对个人 Pro/Ultra，先打通现有 agy 的安装发现、认证和版本兼容，再补协作终态、任务权限与专家报告。Gemini CLI ACP 作为单独可选切片，在确认可用的企业/API 认证及成本归属后执行，不是个人订阅首版的前置条件。是否可作协作发起者仍需验证 agy 工具桥接，不能因可作执行者而默认具备委派能力。
 
 当前 HCode 的 agy 集成按同事环境记录验证过版本 1.2.9；新安装版本需重新核对 stream-json、参数、历史格式、取消与无头审批。后端菜单需区分 installed、authenticated、eligible 与 task-capable，避免“命令检测成功”被理解为订阅可用。
 
-随后用户授权安装 Antigravity CLI：从官方安装脚本安装 darwin_arm64 版本 1.3.3，下载包 SHA-512 校验通过，路径为 `/Users/geraldgan/.local/bin/agy`。官方安装程序将该目录加入 `.zshrc`、`.zprofile`、`.bash_profile` 的 PATH。`command -v agy`、`agy --version`、`agy --help` 均成功；直接调用 HCode 的 `probeCli` 返回 found=true、版本 1.3.3。帮助确认包含 HCode 使用的 stream-json、add-dir、conversation、mode 等参数。未修改登录凭证、未发送模型请求；认证、订阅资格、HCode UI 刷新和真实执行兼容性仍需验证。
+随后用户授权安装 Antigravity CLI：从官方安装脚本安装 darwin_arm64 版本 1.3.3，下载包 SHA-512 校验通过，路径为 `~/.local/bin/agy`。官方安装程序将该目录加入 `.zshrc`、`.zprofile`、`.bash_profile` 的 PATH。`command -v agy`、`agy --version`、`agy --help` 均成功；直接调用 HCode 的 `probeCli` 返回 found=true、版本 1.3.3。帮助确认包含 HCode 使用的 stream-json、add-dir、conversation、mode 等参数。未修改登录凭证、未发送模型请求；认证、订阅资格、HCode UI 刷新和真实执行兼容性仍需验证。
 
 ## 18. 协作、双向通信与工作流建议的落地取舍
 
