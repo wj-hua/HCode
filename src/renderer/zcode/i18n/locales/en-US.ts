@@ -3,7 +3,7 @@ const enUS: Record<string, string> = {
   'memory.title': 'Memory',
   'memory.subtitle': 'Long-term memory across CLIs and projects, off by default',
   'memory.enable': 'Allow AI to save and read long-term memory',
-  'memory.hint': 'Applies to ordinary Claude/Codex chats in HCode only. Existing Codex threads can read snapshots; start a new thread to save memories. Uses a few extra tokens. Turning this off stops further injection and tool access; existing history is retained.',
+  'memory.hint': 'Applies to ordinary Claude/Codex/Antigravity chats in HCode only. Existing Codex threads can read snapshots; start a new thread to save memories. Antigravity chats receive the snapshot when the session loads and look up later memories with search. Uses a few extra tokens. Turning this off stops further injection and tool access; existing history is retained.',
   'memory.instructionsTitle': 'How to ask AI to save a memory',
   'memory.instructions': 'After enabling memory, tell AI what to remember in a supported ordinary chat and whether to save it globally or for the current project. Save lasting preferences and project conventions, not passwords, keys, or other sensitive information.',
   'memory.globalExample': 'For example: “Save to global memory: reply to me in Chinese.”',

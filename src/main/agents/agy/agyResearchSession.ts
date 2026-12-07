@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { agyInitModelMatches } from '../../../shared/agyModels.js';
 import type { ResearchRuntime } from '../../sessions/researchRuntime.js';
-import { AgyResearchBridge } from './agyResearchBridge.js';
+import { AgyMcpBridge } from './agyMcpBridge.js';
 export const AGY_COLLABORATION_VERSION = '1.3.3';
 export const GEMINI_MODEL_PREFIX = 'gemini-';
 export const AGY_SOURCE_LIMITATION = 'agy/Gemini 可执行只读调研和独立审查；作为发起者的工具桥接与同会话恢复尚未验收';
 export class AgyResearchSession {
-  private readonly bridge = new AgyResearchBridge();
+  private readonly bridge = new AgyMcpBridge();
   private listening = false;
   readonly agent: string;
   readonly workspace: string;

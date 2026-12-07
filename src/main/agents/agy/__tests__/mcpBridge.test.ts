@@ -3,11 +3,11 @@ import { mkdtemp, writeFile, rm, realpath, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { AgyResearchBridge } from '../agyResearchBridge.js';
+import { AgyMcpBridge } from '../agyMcpBridge.js';
 import { ScopedFileWriter } from '../../../sessions/scopedFileWriter.js';
 
 it('MCP 只返回本项目真实证据，越界、写入、额外参数、未认证及已结束作用域拒绝', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'hcode-agy-mcp-')), bridge = new AgyResearchBridge();
+  const root = await mkdtemp(join(tmpdir(), 'hcode-agy-mcp-')), bridge = new AgyMcpBridge();
   try {
     await writeFile(join(root, 'source.ts'), 'export const answer = 42;\n');
     bridge.begin({ root }); await bridge.listen();
@@ -28,7 +28,7 @@ it('MCP 只返回本项目真实证据，越界、写入、额外参数、未认
 });
 
 it('重复请求共用一次真实宿主调用；参数顺序不造成冲突，取消后拒绝迟到结果', async () => {
-  const bridge=new AgyResearchBridge(); let calls=0, finish:()=>void=()=>{};
+  const bridge=new AgyMcpBridge(); let calls=0, finish:()=>void=()=>{};
   const waiting=new Promise<void>(resolve=>{finish=resolve;});
   try {
     bridge.begin({root:tmpdir(),tools:[{name:'request_context',description:'Authorized task question',schema:{},execute:async()=>{calls++;await waiting;return {asked:true};}}]});await bridge.listen();
@@ -42,7 +42,7 @@ it('重复请求共用一次真实宿主调用；参数顺序不造成冲突，�
 });
 
 it('研究桥接受宿主只读 Skill 资源工具，仍拒绝委派和写入工具',async()=>{
- const bridge=new AgyResearchBridge();
+ const bridge=new AgyMcpBridge();
  try{
   bridge.begin({root:tmpdir(),tools:[{name:'read_expert_resource',description:'Frozen readonly skill resource',schema:{},execute:async()=>({content:'frozen method'})}]});
   await bridge.listen();
@@ -54,7 +54,7 @@ it('研究桥接受宿主只读 Skill 资源工具，仍拒绝委派和写入工
 });
 
 it('只有宿主签发的写入闭包可经 Gemini MCP 修改授权文件，越界与关闭后的请求均拒绝', async () => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'hcode-agy-writer-'))), bridge = new AgyResearchBridge();
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'hcode-agy-writer-'))), bridge = new AgyMcpBridge();
   let active = true;
   const feedback: unknown[] = [];
   try {
@@ -77,4 +77,51 @@ it('只有宿主签发的写入闭包可经 Gemini MCP 修改授权文件，越�
     expect(rejectedLate.result.isError).toBe(true);
     expect(await readFile(join(root, 'ui.txt'), 'utf8')).toBe('allowed');
   } finally { bridge.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+it('普通会话宿主作用域只列出本回合签发工具，不附加研究读取工具，委派类工具不标记只读', async () => {
+  const bridge = new AgyMcpBridge();
+  try {
+    bridge.beginHosted({ root: tmpdir(), tools: [{ name: 'call_agent', description: 'delegate', schema: {}, execute: async () => ({ status: 'completed' }) }] });
+    await bridge.listen();
+    const request = async (method: string, params: unknown) => {
+      const response = await fetch(bridge.config.serverUrl, { method: 'POST', headers: { ...bridge.config.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: method, method, params }) });
+      return await response.json() as { result: { tools: { name: string; annotations: { readOnlyHint: boolean } }[]; content: { text: string }[]; isError?: boolean } };
+    };
+    const listing = await request('tools/list', {});
+    expect(listing.result.tools.map(tool => [tool.name, tool.annotations.readOnlyHint])).toEqual([['call_agent', false], ['await_tool_result', true]]);
+    expect(JSON.parse((await request('tools/call', { name: 'call_agent', arguments: {} })).result.content[0]!.text)).toEqual({ status: 'completed' });
+    expect((await request('tools/call', { name: 'read_file', arguments: { path: 'x' } })).result.isError).toBe(true);
+    expect(bridge.acpServer).toEqual({ type: 'http', name: 'hcode', url: bridge.config.serverUrl, headers: [{ name: 'Authorization', value: bridge.config.headers.Authorization }] });
+  } finally { bridge.close(); }
+});
+
+it('超过 agy 单次调用预算时返回续等句柄，续等取回同一真实结果且不重复执行；回合结束后句柄失效', async () => {
+  const bridge = new AgyMcpBridge();
+  let runs = 0, finish: (value: unknown) => void = () => {};
+  const done = new Promise(resolve => { finish = resolve; });
+  try {
+    bridge.beginHosted({ root: tmpdir(), tools: [{ name: 'call_agent', description: 'slow delegate', schema: {}, execute: async () => { runs++; return done; } }] }, 30);
+    await bridge.listen();
+    let id = 0;
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const response = await fetch(bridge.config.serverUrl, { method: 'POST', headers: { ...bridge.config.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }) });
+      const body = await response.json() as { result: { content: { text: string }[]; isError?: boolean } };
+      return { ...body.result, value: body.result.isError ? body.result.content[0]!.text : JSON.parse(body.result.content[0]!.text) as Record<string, unknown> };
+    };
+    const first = await call('call_agent', {});
+    expect(first.value).toMatchObject({ status: 'still_running', handle: expect.any(String) });
+    const handle = (first.value as { handle: string }).handle;
+    expect((await call('await_tool_result', { handle })).value).toMatchObject({ status: 'still_running', handle });
+    finish({ status: 'completed', output: 'real' });
+    expect((await call('await_tool_result', { handle })).value).toEqual({ status: 'completed', output: 'real' });
+    expect((await call('await_tool_result', { handle })).isError).toBe(true);
+    expect(runs).toBe(1);
+
+    bridge.beginHosted({ root: tmpdir(), tools: [{ name: 'call_agent', description: 'slow delegate', schema: {}, execute: async () => new Promise(() => {}) }] }, 30);
+    const pending = await call('call_agent', {});
+    bridge.stop();
+    bridge.beginHosted({ root: tmpdir(), tools: [] }, 30);
+    expect((await call('await_tool_result', { handle: (pending.value as { handle: string }).handle })).isError).toBe(true);
+  } finally { finish(undefined); bridge.close(); }
 });

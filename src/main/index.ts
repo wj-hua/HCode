@@ -14,7 +14,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, net, powerMonitor, powe
 import type { EventChannel, EventMap, InvokeChannel, InvokeMap } from "../shared/ipc.js";
 import { AGENTS } from "../shared/agents.js";
 import { BACKGROUND_IMAGE_EXTENSIONS, BACKGROUND_VIDEO_EXTENSIONS, getDefaultModel } from "../shared/types.js";
-import type { ChatStateEvent } from "../shared/types.js";
+import type { AgentKind, ChatStateEvent } from "../shared/types.js";
 import { getComputerBattery } from "./battery.js";
 import { AppStore } from "./appStore.js";
 import { ClaudeAgent } from "./agents/claude/claudeAgent.js";
@@ -70,6 +70,8 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow: BrowserWindow | null = null;
 const externalProjectPaths: string[] = [];
+/** 普通回合可接入 HCode 委派/记忆工具的 CLI；agy 经会话级 loopback MCP 接入。 */
+const HOSTED_TOOL_AGENTS: ReadonlySet<AgentKind> = new Set(['claude', 'codex', 'agy']);
 let showMainWindow: (() => void) | undefined;
 app.on("open-url", (event, rawURL) => {
   event.preventDefault();
@@ -342,13 +344,13 @@ async function bootstrap() {
 
   execution = new SessionExecutionService({
     ordinaryTools: (params, turnId, signal) => {
-      if (params.agent !== 'claude' && params.agent !== 'codex') return undefined;
+      if (!HOSTED_TOOL_AGENTS.has(params.agent)) return undefined;
       return mergeHosted([
         store.settings.agentDelegation ? invocations.tools(params, turnId, signal) : undefined,
         store.settings.memoryEnabled ? memory.tools(params, signal) : undefined,
       ]);
     },
-    ordinaryMemory: async params => store.settings.memoryEnabled && (params.agent === 'claude' || params.agent === 'codex') ? memory.snapshot(params) : undefined,
+    ordinaryMemory: async params => store.settings.memoryEnabled && HOSTED_TOOL_AGENTS.has(params.agent) ? memory.snapshot(params) : undefined,
     ordinaryContinuation: (params): Promise<string | undefined> => continuation.forMessage(params),
     send: (params) => agents.send(params),
     interrupt: async (key) => { await requireSession(key).interrupt(key); },

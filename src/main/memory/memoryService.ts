@@ -7,7 +7,7 @@ import type { ChatSendParams } from '../../shared/types.js';
 import type { HostedRuntime } from '../sessions/researchRuntime.js';
 import { MemoryRepository } from './memoryRepository.js';
 
-export const MEMORY_INSTRUCTIONS = 'HCode 提供 memory_save、memory_search、memory_delete（Claude: mcp__hcode__memory_*；Codex: hcode_memory_*）。只记录稳定、可复用的事实，例如用户偏好、项目约定、决定和踩过的坑；一条只记一件事，不记录密钥或临时状态。先 memory_search 再决定新建或用 replaceId 更新，避免重复。global 对所有项目可见，project 仅绑定当前项目；非项目对话仅可使用 global。工具失败时明确说明，不能冒充已保存。';
+export const MEMORY_INSTRUCTIONS = 'HCode 提供 memory_save、memory_search、memory_delete（Claude: mcp__hcode__memory_*；Codex: hcode_memory_*；agy: mcp_hcode_memory_*）。只记录稳定、可复用的事实，例如用户偏好、项目约定、决定和踩过的坑；一条只记一件事，不记录密钥或临时状态。先 memory_search 再决定新建或用 replaceId 更新，避免重复。global 对所有项目可见，project 仅绑定当前项目；非项目对话仅可使用 global。工具失败时明确说明，不能冒充已保存。';
 const SNAPSHOT_BUDGET = 3000;
 const secretPatterns = [
   /\bsk-[a-zA-Z0-9_-]{16,}/,

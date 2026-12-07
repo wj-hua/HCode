@@ -626,6 +626,7 @@ export class AgyAgent implements AgentProvider {
       if (session.model !== resolved.model) await session.setModel(resolved.model ?? "");
       if (session.effort !== resolved.effort) await session.setEffort(resolved.effort ?? "");
     }
+    session.configureHosted(params.research ? undefined : params.hosted, params.research ? undefined : params.memorySnapshot);
     void session.send(params.text, params.images, params.files, params.executionTurnId);
     return { sessionKey: session.key };
   }

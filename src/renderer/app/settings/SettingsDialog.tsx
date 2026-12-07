@@ -748,7 +748,7 @@ function AgentsTab() {
       <CardGroup title="AI 委派" subtitle="普通对话调用其他 AI 的能力，默认关闭">
         <ToggleRow
           label="允许普通对话跨 AI 委派"
-          hint="开启后新建的 Claude/Codex 会话可通过 call_agent 调用其他 AI；已有 Codex 会话需新建才生效，已有 Claude 会话从下一条消息起生效。关闭后，已有 Codex 会话仍可能保留委派工具，需新建会话才完全停用。会增加 token 消耗"
+          hint="开启后 Claude/Codex/Antigravity 会话可通过 call_agent 调用其他 AI；已有 Codex 会话需新建才生效，已有 Claude、Antigravity 会话从下一条消息起生效。关闭后，已有 Codex 会话仍可能保留委派工具，需新建会话才完全停用。会增加 token 消耗"
           checked={settings.agentDelegation}
           onChange={(agentDelegation) => void updateSettings({ agentDelegation })}
         />

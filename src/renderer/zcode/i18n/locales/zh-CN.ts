@@ -3,7 +3,7 @@ const zhCN: Record<string, string> = {
   'memory.title': '记忆',
   'memory.subtitle': '跨 CLI、跨项目的长期记忆，默认关闭',
   'memory.enable': '允许 AI 保存和读取长期记忆',
-  'memory.hint': '仅在 HCode 的 Claude/Codex 普通对话中生效。已有 Codex 会话只能读取，保存需新建会话。会增加少量 token；关闭后停止后续注入与工具读写，已进入历史的内容仍会保留。',
+  'memory.hint': '仅在 HCode 的 Claude/Codex/Antigravity 普通对话中生效。已有 Codex 会话只能读取，保存需新建会话；Antigravity 会话的记忆快照在会话加载时注入，之后新增的记忆通过检索读取。会增加少量 token；关闭后停止后续注入与工具读写，已进入历史的内容仍会保留。',
   'memory.instructionsTitle': '如何让 AI 保存记忆',
   'memory.instructions': '开启记忆后，在支持的普通对话中直接告诉 AI 要记住什么，并说明保存到全局还是当前项目。适合保存长期偏好和项目约定；不要保存密码、密钥等敏感信息。',
   'memory.globalExample': '例如：“请保存到全局记忆：回复我时使用中文。”',

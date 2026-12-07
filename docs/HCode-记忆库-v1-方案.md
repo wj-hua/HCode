@@ -165,7 +165,7 @@ memory:delete  (id) => void
 | M1 存储与工具 | `MemoryRepository`、`MemoryService`、三项工具、§5.3 合并注入、设置开关 | Claude 新会话 `memory_save` 后，另一项目的 Claude 会话 `memory_search` 能查到全局记忆 |
 | M2 自动注入 | §5.4 快照；Claude append、Codex 去重注入；§5.5 旧线程提示 | Claude 保存后，Codex 新会话首轮不调用工具就能引用该记忆；同一 Codex 线程连续多轮不重复注入 |
 | M3 设置页 | §5.6 IPC 与 §6 界面 | 设置页增删改后，下一回合注入内容同步变化；AI 保存后列表实时出现 |
-| 二期 agy | 给普通 agy 会话接入本地 MCP（复用 `agyResearchBridge.ts` 的 loopback + 临时令牌方案）提供 `memory_*`；读取需找到不改写用户气泡的注入方式 | 单独立项 |
+| 二期 agy（已完成） | 普通 agy ACP 会话在 `session/new`、`session/load` 声明会话级 loopback MCP（`agyMcpBridge.ts`，临时令牌），提供 `memory_*` 与 AI 委派工具；说明和记忆快照经 `_meta.antigravity.systemPrompt.append` 注入，不改写用户气泡。快照只在原生会话加载时注入，之后的变化由 `memory_search` 读取 | agy 普通会话能调用 `mcp_hcode_memory_*`，不调用工具就能引用快照中的记忆 |
 
 ## 8. 验证
 

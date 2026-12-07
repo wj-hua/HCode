@@ -26,7 +26,7 @@ macOS 桌面版 AI 编程助手工作台，界面与对话卡片基于 [ZCode](h
 | 专家评审 | 按任务推荐多角色 / Skills 专家独立研究、交叉互审，并在原会话汇总共识、分歧与未验证项 |
 | 多模型对比 | 同一输入并发发送给多个 AI，并排展示回复 |
 
-- **长期记忆库**：可在「设置 → 通知与系统 → 记忆」开启（默认关闭），在 Claude / Codex 会话中自动读写本机全局与项目级记忆。
+- **长期记忆库**：可在「设置 → 通知与系统 → 记忆」开启（默认关闭），在 Claude / Codex / Antigravity 会话中自动读写本机全局与项目级记忆。
 - **MCP 与 Skills**：在设置页管理 Claude 与 Codex 的 MCP 服务器与技能（HTools 接入见 [HTools MCP 接入说明](docs/htools-mcp.md)）。
 - **手机远程操控**：通过移动端网页查看会话、处理审批与继续对话，支持分页与按需加载以减少流量（部署见 [远程操控部署指南](docs/HCode-远程操控-服务器部署与验收指南.md)）。
 
@@ -70,7 +70,7 @@ Electron 主进程为每个 CLI 实现 `AgentProvider`，由 `AgentRegistry` 按
 | --- | --- | --- |
 | Claude Code | Agent SDK `listSessions` / `getSessionMessages` | Agent SDK `query()`，审批走 `canUseTool` |
 | Codex | `codex app-server` JSON-RPC（`thread/list` 等） | 共享 `codex app-server`，处理会话与审批事件 |
-| Antigravity | 读取本地 transcript 与 SQLite 元数据 | 普通会话走 `agy acp --stdio`；受限研究走 `agy -p` stream-json |
+| Antigravity | 读取本地 transcript 与 SQLite 元数据 | 普通会话走 `agy acp --stdio`，经会话级 loopback MCP 接入 HCode 委派与记忆工具；受限研究走 `agy -p` stream-json |
 
 ### 目录结构
 

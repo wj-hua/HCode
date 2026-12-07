@@ -8,7 +8,8 @@ import { AgyBackgroundTasks } from "./agyBackgroundTasks.js";
 import { AgyProcess } from "./agyProcess.js";
 import { agyResult } from "./agyResult.js";
 import { AgyResearchSession } from "./agyResearchSession.js";
-import type { ResearchRuntime } from "../../sessions/researchRuntime.js";
+import { AgyHostedTools } from "./agyHostedTools.js";
+import type { HostedRuntime, ResearchRuntime } from "../../sessions/researchRuntime.js";
 import { TurnLifecycle } from "../../sessions/turnLifecycle.js";
 import type { TurnOutcome } from "../../../shared/collaboration.js";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -139,6 +140,7 @@ export class AgySession {
   private lastResultTurn = 0;
   private research?: ResearchRuntime;
   private readonly bounded?: AgyResearchSession;
+  private readonly hostedTools = new AgyHostedTools();
 
   constructor(
     private readonly host: AgySessionHost,
@@ -180,6 +182,13 @@ export class AgySession {
     if (this.isBusy) throw new Error("agy 会话仍在运行");
     if (Boolean(runtime) !== Boolean(this.bounded) || runtime && runtime.root !== this.projectPath) throw new Error("agy 研究角色或项目归属不匹配");
     this.research = runtime;
+  }
+
+  /** 普通 ACP 回合的 HCode 委派/记忆工具；研究会话由受限角色承载，不接受普通宿主工具。 */
+  configureHosted(runtime: HostedRuntime | undefined, memorySnapshot: string | undefined) {
+    if (this.isBusy) throw new Error("agy 会话仍在运行");
+    if (runtime && (this.transport !== "acp" || runtime.root !== this.projectPath)) throw new Error("agy 宿主工具的会话类型或项目归属不匹配");
+    this.hostedTools.configure(runtime, this.transport === "acp" ? memorySnapshot : undefined);
   }
 
   get isBusy(): boolean {
@@ -460,6 +469,7 @@ export class AgySession {
     this.acpNativeTurn = false;
     this.acpNativeHasOutput = false;
     this.bounded?.stop();
+    this.hostedTools.stop();
     this.rejectAllAcpPermissions(false);
     if (this.transport === "acp") {
       if (result.outcome === "succeeded") this.projector.acpFinishSegments(at);
@@ -496,6 +506,7 @@ export class AgySession {
       if (!this.isBusy || this.interruptRequested || this.acpTurnToken !== turnToken) return;
       await this.syncAcpSettings(acp);
       if (!this.isBusy || this.interruptRequested || this.acpTurnToken !== turnToken) return;
+      this.hostedTools.beginTurn();
 
       const promptText = withFileReferences(await withProjectFilePaths(text, this.projectPath), files);
       const blocks: JsonRecord[] = [];
@@ -538,7 +549,7 @@ export class AgySession {
   }
 
   private async ensureAcpProcess(): Promise<AgyAcpProcess> {
-    const signature = JSON.stringify(["acp", this.permissionMode === "bypass"]);
+    const signature = JSON.stringify(["acp", this.permissionMode === "bypass", this.hostedTools.signature]);
     if (this.acpProcess?.running && this.launchedWith === signature) return this.acpProcess;
     if (this.acpStarting) return this.acpStarting;
     this.acpProcess?.dispose();
@@ -584,16 +595,17 @@ export class AgySession {
       const promptCaps = isRecord(caps.promptCapabilities) ? caps.promptCapabilities : {};
       this.acpSupportsImage = promptCaps.image === true;
 
+      const hosted = await this.hostedTools.sessionParams();
       let sessionRes: unknown;
       if (this.sessionId) {
         this.acpReplaying = true;
         try {
-          sessionRes = await acp.request("session/load", { sessionId: this.sessionId, cwd: this.projectPath, mcpServers: [] });
+          sessionRes = await acp.request("session/load", { sessionId: this.sessionId, cwd: this.projectPath, ...hosted });
         } finally {
           this.acpReplaying = false;
         }
       } else {
-        sessionRes = await acp.request("session/new", { cwd: this.projectPath, mcpServers: [] });
+        sessionRes = await acp.request("session/new", { cwd: this.projectPath, ...hosted });
       }
       const sessObj = isRecord(sessionRes) ? sessionRes : {};
       const returnedId = typeof sessObj.sessionId === "string" ? sessObj.sessionId : undefined;
@@ -900,14 +912,15 @@ export class AgySession {
       this.clearAcpNativeSettleTimer();
       this.acpNativeHasOutput = true;
     }
-    if (this.permissionMode === "bypass") {
+    const toolCall = isRecord(req.params.toolCall) ? req.params.toolCall : {};
+    const rawName = typeof toolCall.name === "string" && toolCall.name ? toolCall.name : (typeof toolCall.kind === "string" ? toolCall.kind : "tool");
+    // HCode 宿主工具与 Claude allowedTools 一致免审批；放行范围限本回合签发的同名工具。
+    if (this.permissionMode === "bypass" || this.hostedTools.owns(rawName)) {
       const allow = options.find((opt) => opt.kind === "allow_once") ?? options.find((opt) => opt.kind?.startsWith("allow")) ?? options[0];
       acp.respond(req.id, allow ? { outcome: { outcome: "selected", optionId: allow.optionId } } : { outcome: { outcome: "cancelled" } });
       return;
     }
-    const toolCall = isRecord(req.params.toolCall) ? req.params.toolCall : {};
     const toolCallId = typeof toolCall.toolCallId === "string" && toolCall.toolCallId ? toolCall.toolCallId : `perm-${req.id}`;
-    const rawName = typeof toolCall.name === "string" && toolCall.name ? toolCall.name : (typeof toolCall.kind === "string" ? toolCall.kind : "tool");
     const rawArgs = isRecord(toolCall.args) ? toolCall.args : isRecord(toolCall.rawInput) ? toolCall.rawInput : {};
     const { toolName, input } = projectAgyTool(rawName, rawArgs);
     const title = typeof toolCall.title === "string" && toolCall.title ? toolCall.title : undefined;
@@ -987,6 +1000,7 @@ export class AgySession {
   async interrupt() {
     if (!this.isBusy) return;
     this.bounded?.stop();
+    this.hostedTools.stop();
     this.lifecycle.requestCancellation();
     this.interruptRequested = true;
     if (this.transport === "acp") {
@@ -1036,6 +1050,7 @@ export class AgySession {
     this.rejectAllAcpPermissions(true);
     if (this.acpBackgroundTasks.endProcess()) this.emitState();
     this.bounded?.close();
+    this.hostedTools.close();
     this.process?.dispose();
     this.acpProcess?.dispose();
   }
@@ -1046,6 +1061,7 @@ export class AgySession {
     this.acpNativeHasOutput = false;
     this.acpBackgroundTasks.clearForeground();
     this.bounded?.stop();
+    this.hostedTools.stop();
     this.rejectAllAcpPermissions(false);
     this.lifecycle.finish({ outcome: "failed", text: "", error: message, nativeSessionId: this.sessionId });
     this.error = message;
