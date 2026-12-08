@@ -14,7 +14,16 @@ function readString(value: unknown): string | undefined {
 
 function normalizePlanStatus(value: unknown): ZCodePlanStep["status"] | null {
   const status = readString(value)?.replace(/-/g, "_").toLowerCase();
-  if (status === "pending" || status === "in_progress" || status === "completed") {
+  if (status === "done") {
+    return "completed";
+  }
+  if (
+    status === "pending" ||
+    status === "in_progress" ||
+    status === "completed" ||
+    status === "skipped" ||
+    status === "failed"
+  ) {
     return status;
   }
   return null;

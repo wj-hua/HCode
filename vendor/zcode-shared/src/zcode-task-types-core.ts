@@ -608,7 +608,7 @@ export interface ZCodePlan {
 export interface ZCodePlanStep {
   id: string;
   title: string;
-  status: "pending" | "in_progress" | "completed";
+  status: "pending" | "in_progress" | "completed" | "skipped" | "failed";
 }
 export interface ZCodePermissionRequest {
   type: "permission_request";

@@ -24,6 +24,7 @@ export interface HostedRuntime {
   root: string;
   tools?: HostedTool[];
   instructions?: string;
+  memoryInstructions?: string;
 }
 
 /** 普通回合可组合多项宿主能力；所有能力必须绑定同一个项目。 */
@@ -34,7 +35,11 @@ export function mergeHosted(parts: (HostedRuntime | undefined)[]): HostedRuntime
   if (runtimes.some(runtime => runtime.root !== root)) throw new Error('宿主工具绑定的项目不一致');
   const tools = runtimes.flatMap(runtime => runtime.tools ?? []);
   if (new Set(tools.map(tool => tool.name)).size !== tools.length) throw new Error('宿主工具名称重复');
-  return { root, tools, instructions: runtimes.map(runtime => runtime.instructions).filter(Boolean).join('\n') };
+  return {
+    root, tools,
+    instructions: runtimes.map(runtime => runtime.instructions).filter(Boolean).join('\n'),
+    memoryInstructions: runtimes.map(runtime => runtime.memoryInstructions).filter(Boolean).join('\n'),
+  };
 }
 export interface ResearchRuntime extends HostedRuntime {
   outputSchema?: Record<string, unknown>;

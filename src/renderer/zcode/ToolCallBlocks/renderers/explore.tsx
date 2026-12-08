@@ -264,9 +264,12 @@ function getTodoChildSummary(
   const completedCount = plan.filter((step) => step.status === "completed").length;
   const activeStep =
     plan.find((step) => step.status === "in_progress") ??
-    plan.find((step) => step.status !== "completed") ??
+    plan.find((step) => step.status === "pending") ??
+    plan.find((step) => step.status === "failed") ??
     plan.at(-1);
-  const isComplete = completedCount === plan.length;
+  const isComplete = plan.every(
+    (step) => step.status === "completed" || step.status === "skipped" || step.status === "failed",
+  );
   const actionLabel = intl.formatMessage({
     id: isComplete ? "chat.toolCall.todo.updated" : "chat.toolCall.todo.updating",
   });

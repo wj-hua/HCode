@@ -90,6 +90,30 @@ describe("projectAgyTool", () => {
       input: { command: "ls", cwd: "/r", description: "列目录" },
     });
     expect(projectAgyTool("read_url_content", { Url: "https://x" })).toEqual({ toolName: "WebFetch", input: { url: "https://x" } });
+    expect(
+      projectAgyTool("update_steps", {
+        steps: [
+          { title: "读代码", status: "done" },
+          { title: "改代码", status: "in_progress" },
+          { title: "触发构建", status: "failed" },
+          { title: "跳过验证", status: "skipped" },
+          { title: "总结", status: "pending" },
+        ],
+      }),
+    ).toEqual({
+      toolName: "TodoWrite",
+      input: {
+        todos: [
+          { content: "读代码", status: "completed" },
+          { content: "改代码", status: "in_progress" },
+          { content: "触发构建", status: "failed" },
+          { content: "跳过验证", status: "skipped" },
+          { content: "总结", status: "pending" },
+        ],
+      },
+    });
+    expect(projectAgyTool("update_steps", { steps: [] })).toEqual({ toolName: "TodoWrite", input: { todos: [] } });
+    expect(projectAgyTool("update_steps", {})).toEqual({ toolName: "TodoWrite", input: {} });
   });
 
   it("未知工具去掉 toolAction / toolSummary 后原样保留", () => {
@@ -195,5 +219,47 @@ describe("Antigravity 实时流", () => {
     expect(bash).toMatchObject({ toolName: "Bash", status: "success", output: { text: "a" }, endedAt: T0 + 5 });
     expect(write).toMatchObject({ toolName: "Write", status: "error", error: { message: "denied" } });
     expect(rows).toEqual(projector.snapshot());
+  });
+
+  it("ACP 实时流的 update_steps 映射为 TodoWrite 并在完成更新后保留步骤", () => {
+    const projector = new AgyRowProjector();
+    const mirror = new RowsMirror(projector);
+    projector.beginLocalTurn("做任务", T0);
+    projector.acpToolCall(
+      {
+        toolCallId: "call_steps_1",
+        name: "update_steps",
+        status: "in_progress",
+        args: {
+          steps: [
+            { title: "分析需求", status: "done" },
+            { title: "编写实现", status: "in_progress" },
+            { title: "运行测试", status: "pending" },
+          ],
+        },
+      },
+      T0 + 1,
+    );
+    projector.acpToolCall(
+      {
+        toolCallId: "call_steps_1",
+        status: "completed",
+        rawOutput: { output: "OK" },
+      },
+      T0 + 2,
+    );
+    const rows = mirror.flush();
+    expect(ofKind(rows, "toolCall")[0]).toMatchObject({
+      toolName: "TodoWrite",
+      status: "success",
+      output: { text: "OK" },
+      input: {
+        todos: [
+          { content: "分析需求", status: "completed" },
+          { content: "编写实现", status: "in_progress" },
+          { content: "运行测试", status: "pending" },
+        ],
+      },
+    });
   });
 });

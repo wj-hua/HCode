@@ -125,7 +125,7 @@ export class MemoryService {
       if (!this.enabled()) throw new Error('记忆功能已关闭');
     };
     const context = { projectPath: params.projectPath, assertActive };
-    return { root: params.projectPath, instructions: MEMORY_INSTRUCTIONS, tools: [
+    return { root: params.projectPath, memoryInstructions: MEMORY_INSTRUCTIONS, tools: [
       { name: 'memory_save', description: '保存稳定、可复用的长期事实，一条一件事；不保存密钥或临时状态。先 memory_search 去重，用 replaceId 更新。project 自动绑定当前项目，非项目对话仅支持 global。',
         schema: { content: memoryContentSchema, scope: memoryScopeSchema, tags: memoryTagsSchema.optional(), replaceId: z.string().uuid().optional() },
         execute: async input => {

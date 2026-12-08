@@ -621,9 +621,12 @@ export class AgySession {
         for (const item of Array.isArray(models.availableModels) ? models.availableModels : []) {
           if (isRecord(item) && typeof item.modelId === "string" && item.modelId) this.acpAvailableModels.add(item.modelId);
         }
-        if (typeof models.currentModelId === "string" && models.currentModelId && !this.reportedModel) {
-          this.reportedModel = models.currentModelId;
-          this.refreshContextUsage();
+        if (typeof models.currentModelId === "string" && models.currentModelId) {
+          this.acpAppliedModel = models.currentModelId;
+          if (!this.reportedModel) {
+            this.reportedModel = models.currentModelId;
+            this.refreshContextUsage();
+          }
         }
       }
       const modes = isRecord(sessObj.modes) ? sessObj.modes : undefined;
@@ -645,25 +648,23 @@ export class AgySession {
 
   private async syncAcpSettings(acp: AgyAcpProcess) {
     if (!this.sessionId) return;
-    const targetMode = this.permissionMode === "accept-edits" ? "accept-edits" : "default";
-    if (this.acpAppliedMode !== targetMode) {
-      await acp.request("session/set_mode", { sessionId: this.sessionId, modeId: targetMode });
-      this.acpAppliedMode = targetMode;
+    if (this.permissionMode !== "bypass") {
+      const targetMode = this.permissionMode === "accept-edits" ? "accept-edits" : "default";
+      if (this.acpAppliedMode !== targetMode) {
+        await acp.request("session/set_mode", { sessionId: this.sessionId, modeId: targetMode });
+        this.acpAppliedMode = targetMode;
+      }
     }
-    if (this.model !== this.acpAppliedModel) {
-      if (this.model) {
-        if (this.acpAvailableModels.size === 0 || this.acpAvailableModels.has(this.model)) {
-          await acp.request("session/set_model", { sessionId: this.sessionId, modelId: this.model });
-        } else {
-          await acp.request("session/set_config_option", { sessionId: this.sessionId, configId: "model", value: this.model });
-        }
+    if (this.model && this.model !== this.acpAppliedModel) {
+      if (this.acpAvailableModels.size === 0 || this.acpAvailableModels.has(this.model)) {
+        await acp.request("session/set_model", { sessionId: this.sessionId, modelId: this.model });
+      } else {
+        await acp.request("session/set_config_option", { sessionId: this.sessionId, configId: "model", value: this.model });
       }
       this.acpAppliedModel = this.model;
     }
-    if (this.effort !== this.acpAppliedEffort) {
-      if (this.effort) {
-        await acp.request("session/set_config_option", { sessionId: this.sessionId, configId: "thought_level", value: this.effort });
-      }
+    if (this.effort && this.effort !== this.acpAppliedEffort) {
+      await acp.request("session/set_config_option", { sessionId: this.sessionId, configId: "thought_level", value: this.effort });
       this.acpAppliedEffort = this.effort;
     }
   }

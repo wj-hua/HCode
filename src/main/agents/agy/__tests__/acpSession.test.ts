@@ -409,4 +409,68 @@ describe("Antigravity ACP 会话", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it("恢复会话且模型一致或在 bypass 模式下，不发送冗余的 set_model / set_mode", async () => {
+    const root = await mkdtemp(join(tmpdir(), "hcode-agy-acp-noop-"));
+    const sessionId = randomUUID();
+    const program = join(root, "acp-noop-mock.cjs");
+    await writeFile(program, `#!${process.execPath}
+      const readline = require("node:readline");
+      const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+      const methods = [];
+      readline.createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        methods.push(msg.method);
+        if (msg.method === "initialize") {
+          send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+          return;
+        }
+        if (msg.method === "session/load") {
+          send({ jsonrpc: "2.0", id: msg.id, result: {
+            sessionId: ${JSON.stringify(sessionId)},
+            models: { availableModels: [{ modelId: "gemini-4-neon-high" }], currentModelId: "gemini-4-neon-high" },
+            modes: { currentModeId: "accept-edits" },
+          } });
+          return;
+        }
+        if (msg.method === "session/set_model" || msg.method === "session/set_mode") {
+          send({ jsonrpc: "2.0", id: msg.id, result: {} });
+          return;
+        }
+        if (msg.method === "session/prompt") {
+          send({ jsonrpc: "2.0", method: "session/update", params: {
+            sessionId: ${JSON.stringify(sessionId)},
+            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(methods) } },
+          } });
+          send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+        }
+      });
+    `, { mode: 0o755 });
+
+    const outcomes: TurnOutcome[] = [];
+    const session = new AgySession({
+      resolveLaunch: async (_cwd, args) => ({ path: program, cwd: root, env: {}, args }),
+      emitRows: () => {},
+      emitState: () => {},
+      emitTurnOutcome: (event) => outcomes.push(event),
+      onSettled: () => {},
+    }, {
+      key: randomUUID(),
+      projectPath: root,
+      sessionId,
+      permissionMode: "bypass",
+      model: "gemini-4-neon-high",
+      transport: "acp",
+    });
+
+    try {
+      await session.send("继续", [], [], "turn-resume");
+      await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+      expect(JSON.parse(outcomes[0]!.text)).toEqual(["initialize", "session/load", "session/prompt"]);
+    } finally {
+      session.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

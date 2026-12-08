@@ -31,8 +31,8 @@ import type { TurnOutcome } from "../../../shared/collaboration.js";
 import { codexResearchConfig, RESEARCH_PERMISSION_PROFILE, type ResearchRuntime, type HostedRuntime } from "../../sessions/researchRuntime.js";
 
 const FLUSH_INTERVAL_MS = 16;
-// 同一原生线程关闭再打开也不重复注入；应用重启后首轮重新同步。
-const memoryHashes = new Map<string, string>();
+// 同一原生线程关闭再打开也不重复注入；压缩或应用重启后重新同步。
+const injectedMemory = new Map<string, { instructions?: string; snapshotHash?: string }>();
 
 interface InvokedSkill {
   name: string;
@@ -344,11 +344,20 @@ export class CodexSession {
   }
 
   private async injectMemory() {
-    if (this.research || !this.memorySnapshot || !this.threadId) return;
-    const hash = createHash('sha256').update(this.memorySnapshot).digest('hex');
-    if (memoryHashes.get(this.threadId) === hash) return;
-    await this.host.client.request('thread/inject_items', { threadId: this.threadId, items: [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text: this.memorySnapshot }] }] });
-    memoryHashes.set(this.threadId, hash);
+    if (this.research || !this.threadId) return;
+    const threadId = this.threadId;
+    const instructions = this.hosted?.memoryInstructions;
+    const snapshot = this.memorySnapshot;
+    const previous = injectedMemory.get(threadId);
+    const snapshotHash = snapshot && createHash('sha256').update(snapshot).digest('hex');
+    const updates = [
+      instructions !== previous?.instructions ? instructions : undefined,
+      snapshotHash !== previous?.snapshotHash ? snapshot : undefined,
+    ].filter((value): value is string => Boolean(value));
+    if (!updates.length) return;
+    const items = updates.map(text => ({ type: 'message', role: 'developer', content: [{ type: 'input_text', text }] }));
+    await this.host.client.request('thread/inject_items', { threadId, items });
+    injectedMemory.set(threadId, { instructions: instructions || previous?.instructions, snapshotHash: snapshotHash || previous?.snapshotHash });
   }
 
   /** app-server 退出后需要重新 resume。 */
@@ -424,6 +433,7 @@ export class CodexSession {
         break;
       case "item/completed":
         if (isRecord(params.item)) this.projector.itemCompleted(params.item as CodexItem, now);
+        if (this.threadId && isRecord(params.item) && params.item.type === "contextCompaction") injectedMemory.delete(this.threadId);
         if (isRecord(params.item) && params.item.type === "agentMessage" && typeof params.item.text === "string") {
           this.assistantText.set(String(params.item.id), params.item.text);
           if (params.item.phase === "final_answer") this.finalAnswer = params.item.text;
@@ -733,10 +743,17 @@ export class CodexSession {
       const registered = this.hosted.tools?.filter(tool => this.catalog!.some(spec => spec.name === `hcode_${tool.name}` && spec.namespace == null)) ?? [];
       const missing = this.hosted.tools?.filter(tool => !registered.includes(tool)) ?? [];
       const limits: string[] = [];
-      if (missing.some(tool => tool.name.startsWith('memory_'))) limits.push('本线程未注册完整记忆工具，缺少的工具不能调用；本线程不能保存记忆，新建 Codex 会话后可用。仍可读取宿主提供的记忆快照，不得冒充已保存或删除。');
       const delegation = missing.filter(tool => !tool.name.startsWith('memory_'));
       if (delegation.length) limits.push(`本线程未注册 ${delegation.map(tool => tool.name).join('、')}，不能调用或冒充已派发。需要新增委派或并行工具，请先在设置 → 模型与 CLI → AI 委派开启委派，再新建 Codex 会话；已有匹配工具可继续使用。缺少所需委派工具时必须向用户说明，不得通过终端启动其他 AI CLI 代替 HCode 委派，除非用户明确要求使用终端。`);
-      if (missing.length) this.hosted = { ...this.hosted, tools: registered, instructions: [registered.length ? this.hosted.instructions : undefined, ...limits].filter(Boolean).join('\n') };
+      if (missing.length) {
+        const memoryInstructions = [
+          registered.some(tool => tool.name.startsWith('memory_')) ? this.hosted.memoryInstructions : undefined,
+          missing.some(tool => tool.name.startsWith('memory_'))
+            ? '本线程未注册完整记忆工具，缺少的工具不能调用；本线程不能保存记忆，新建 Codex 会话后可用。仍可读取宿主提供的记忆快照，不得冒充已保存或删除。'
+            : undefined,
+        ].filter(Boolean).join('\n');
+        this.hosted = { ...this.hosted, tools: registered, instructions: [registered.length ? this.hosted.instructions : undefined, ...limits].filter(Boolean).join('\n'), memoryInstructions };
+      }
     }
     this.hostedAvailable = Boolean(this.hosted?.tools?.length && this.catalog && this.hosted.tools.every(tool => this.catalog!.some(spec => spec.name === `hcode_${tool.name}`)));
     if (this.hostedAvailable) assertToolCatalog(this.catalog!, this.hosted!);

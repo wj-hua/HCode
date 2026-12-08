@@ -36,6 +36,15 @@ it('重复身份参数冲突、跨线程/回合、未知工具和越权参数明
   expect(data.execute).toHaveBeenCalledTimes(1);
   expect(data.replies.filter((entry) => entry.id !== 1).every((entry) => (entry.result as { success: boolean }).success === false)).toBe(true);
 });
+it('兼容协议信封新增的可选字段（如 supportedResultFormat）', async () => {
+  const data = fixture();
+  data.calls.handle({ ...request(1), params: { ...request(1).params, supportedResultFormat: 'structuredContent' } });
+  expect(data.execute).toHaveBeenCalledTimes(1);
+  data.finish();
+  await vi.waitFor(() => expect(data.replies).toHaveLength(1));
+  expect(data.replies[0]!.result).toMatchObject({ success: true });
+});
+
 it('取消回应原请求一次，迟到结果不进入新回合，也不重新执行旧调用', async () => {
   const data = fixture();
   data.calls.handle(request(1)); data.calls.cancel();

@@ -21,13 +21,12 @@ const header = (patch: Partial<TurnHeaderRow> = {}): TurnHeaderRow => ({
 const select = (rows: ConversationRow[], runState: "running" | "awaitingApproval" | "idle" | "error" = "running") =>
   selectTaskList({ agent: "claude", rows, runState });
 
-it("Claude 和 Codex 共用 TodoWrite 快照，Antigravity 不显示", () => {
-  for (const agent of ["claude", "codex"] as const) {
+it("Claude、Codex 和 Antigravity 共用 TodoWrite 快照", () => {
+  for (const agent of ["claude", "codex", "agy"] as const) {
     expect(selectTaskList({ agent, rows: [tool(2)], runState: "running" })).toMatchObject({
-      completed: 1, current: "改代码", steps: [{ title: "读代码" }, { title: "改代码" }, { title: "验证" }],
+      completed: 1, skipped: 0, failed: 0, current: "改代码", steps: [{ title: "读代码" }, { title: "改代码" }, { title: "验证" }],
     });
   }
-  expect(selectTaskList({ agent: "agy", rows: [tool(2)], runState: "running" })).toBeNull();
   expect(select([])).toBeNull();
 });
 
@@ -74,5 +73,40 @@ it("流式、未获批、失败或格式损坏的调用不覆盖已有清单", (
 it("空清单会清除面板，全部待完成时摘要选第一项", () => {
   expect(select([tool(2), tool(3, [])])).toBeNull();
   expect(select([tool(2), tool(3, steps, { output: { text: '{"todos":[]}' } })])).toBeNull();
-  expect(select([tool(2, [{ content: "先开始这里", status: "pending" }])])).toMatchObject({ completed: 0, current: "先开始这里" });
+  expect(select([tool(2, [{ content: "先开始这里", status: "pending" }])])).toMatchObject({ completed: 0, skipped: 0, failed: 0, current: "先开始这里" });
+});
+
+it("支持 skipped / failed 五态计数，全部进入终态且轮次结束后自动隐藏", () => {
+  const mixed = tool(2, [
+    { content: "检查分支", status: "done" },
+    { content: "触发构建", status: "failed" },
+    { content: "监控结果", status: "skipped" },
+    { content: "补充说明", status: "pending" },
+  ]);
+  expect(selectTaskList({ agent: "agy", rows: [header(), mixed], runState: "running" })).toMatchObject({
+    completed: 1,
+    failed: 1,
+    skipped: 1,
+    current: "补充说明",
+    steps: [
+      { title: "检查分支", status: "completed" },
+      { title: "触发构建", status: "failed" },
+      { title: "监控结果", status: "skipped" },
+      { title: "补充说明", status: "pending" },
+    ],
+  });
+
+  const allSettled = tool(2, [
+    { content: "检查分支", status: "completed" },
+    { content: "触发构建", status: "failed" },
+    { content: "监控结果", status: "skipped" },
+  ]);
+  expect(selectTaskList({ agent: "agy", rows: [header(), allSettled], runState: "running" })).toMatchObject({
+    completed: 1,
+    failed: 1,
+    skipped: 1,
+    current: "已结束",
+  });
+  expect(selectTaskList({ agent: "agy", rows: [header(), allSettled], runState: "idle" })).toBeNull();
+  expect(selectTaskList({ agent: "agy", rows: [header({ state: "completedSuccess" }), allSettled, header({ rowId: 3, turnId: "turn-2" })], runState: "running" })).toBeNull();
 });

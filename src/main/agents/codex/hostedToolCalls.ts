@@ -6,7 +6,7 @@ import type { ResearchRuntime } from '../../sessions/researchRuntime.js';
 import { callResearchTool } from './researchTools.js';
 const MAX_CALLS_PER_TURN = 128;
 type ToolResult = Awaited<ReturnType<typeof callResearchTool>>;
-const paramsSchema = z.object({ threadId: z.string().min(1), turnId: z.string().min(1), callId: z.string().min(1), tool: z.string().min(1), namespace: z.string().nullable().optional(), arguments: z.unknown() }).strict();
+const paramsSchema = z.object({ threadId: z.string().min(1), turnId: z.string().min(1), callId: z.string().min(1), tool: z.string().min(1), namespace: z.string().nullable().optional(), arguments: z.unknown() });
 function failed(message: string): ToolResult { return { success: false, contentItems: [{ type: 'inputText', text: message }] }; }
 interface ToolReplyHost { respond(id: string | number, result: ToolResult): void; failure(error: unknown): void }
 export class HostedToolCalls {

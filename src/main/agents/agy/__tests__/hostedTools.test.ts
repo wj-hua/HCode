@@ -71,7 +71,7 @@ it("agy 普通会话声明 HCode MCP 与系统提示附加，宿主工具免审�
   await writeFile(program, hostedMockProgram(sessionId, logPath), { mode: 0o755 });
   const permissions: PermissionRequestEvent[] = [];
   const outcomes: TurnOutcome[] = [];
-  const runtime: HostedRuntime = { root, instructions: "HOSTED_INSTRUCTIONS", tools: [{
+  const runtime: HostedRuntime = { root, instructions: "HOSTED_INSTRUCTIONS", memoryInstructions: "MEMORY_INSTRUCTIONS", tools: [{
     name: "echo_tool", description: "echo", schema: { value: z.string() }, execute: async (input) => ({ echoed: input.value }),
   }] };
   const session = new AgySession({
@@ -96,7 +96,7 @@ it("agy 普通会话声明 HCode MCP 与系统提示附加，宿主工具免审�
       listed: ["echo_tool", "await_tool_result"],
       params: {
         mcpServers: [{ type: "http", name: "hcode", url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/), headers: [{ name: "Authorization", value: expect.stringMatching(/^Bearer [a-f0-9]{64}$/) }] }],
-        _meta: { antigravity: { systemPrompt: { append: expect.stringMatching(/^HOSTED_INSTRUCTIONS\n.*mcp_hcode_await_tool_result.*\nMEMORY_SNAPSHOT$/) } } },
+        _meta: { antigravity: { systemPrompt: { append: expect.stringMatching(/^HOSTED_INSTRUCTIONS\nMEMORY_INSTRUCTIONS\n.*mcp_hcode_await_tool_result.*\nMEMORY_SNAPSHOT$/) } } },
       },
     });
 

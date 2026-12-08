@@ -30,7 +30,7 @@ export class AgyHostedTools {
    * 记忆快照不参与签名：内容随保存频繁变化，重载会中断后台任务，模型可用 memory_search 读取最新记忆。
    */
   get signature(): string {
-    return JSON.stringify([this.runtime?.tools?.map((tool) => tool.name) ?? [], this.runtime?.instructions ?? ""]);
+    return JSON.stringify([this.runtime?.tools?.map((tool) => tool.name) ?? [], this.runtime?.instructions ?? "", this.runtime?.memoryInstructions ?? ""]);
   }
 
   /** 生成 ACP 会话声明；监听失败直接抛出，由会话把本回合标记为失败，不静默降级为无工具会话。 */
@@ -38,7 +38,7 @@ export class AgyHostedTools {
     if (!this.runtime) return { mcpServers: [] };
     const bridge = await this.ensureBridge();
     bridge.publishHosted(this.runtime);
-    const append = [this.runtime.instructions, AGY_AWAIT_INSTRUCTIONS, this.memorySnapshot].filter(Boolean).join("\n");
+    const append = [this.runtime.instructions, this.runtime.memoryInstructions, AGY_AWAIT_INSTRUCTIONS, this.memorySnapshot].filter(Boolean).join("\n");
     return { mcpServers: [bridge.acpServer], ...(append ? { _meta: { antigravity: { systemPrompt: { append } } } } : {}) };
   }
 

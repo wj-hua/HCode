@@ -323,7 +323,7 @@ export class ClaudeSession {
     this.backgroundTasks.reset();
     this.canCancelQueued = false;
     const permissionMode = this.permissionMode;
-    const instructions = [this.ordinaryContinuation, this.hosted?.instructions, this.memorySnapshot].filter(Boolean).join('\n');
+    const instructions = [this.ordinaryContinuation, this.hosted?.instructions, this.hosted?.memoryInstructions, this.memorySnapshot].filter(Boolean).join('\n');
     this.activeQuery = query({
       prompt: input,
       options: {

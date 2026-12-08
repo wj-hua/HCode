@@ -5,7 +5,8 @@
 //   GENERIC → 按顺序对应前面 PLANNER_RESPONSE 的工具调用结果；CHECKPOINT → 压缩标记。
 // agy 工具映射到 ZCode 已认识的工具族：
 //   view_file → Read；write_to_file → Write；(multi_)replace_file_content → Edit；run_command → Bash；
-//   grep_search → Grep；find_by_name / list_dir → Glob；search_web → WebSearch；read_url_content → WebFetch。
+//   grep_search → Grep；find_by_name / list_dir → Glob；search_web → WebSearch；read_url_content → WebFetch；
+//   update_steps → TodoWrite。
 import type {
   AssistantTextRow,
   ReasoningRow,
@@ -157,6 +158,15 @@ export function projectAgyTool(name: string, args: JsonRecord): { toolName: stri
       return { toolName: "WebSearch", input: { query: str(args.query) ?? "" } };
     case "read_url_content":
       return { toolName: "WebFetch", input: { url: str(args.Url) ?? "" } };
+    case "update_steps": {
+      if (!Array.isArray(args.steps)) return { toolName: "TodoWrite", input: {} };
+      const todos = args.steps.map((step) =>
+        isRecord(step)
+          ? { content: str(step.title) ?? "", status: step.status === "done" ? "completed" : str(step.status) ?? "" }
+          : step,
+      );
+      return { toolName: "TodoWrite", input: { todos } };
+    }
     default: {
       const { toolAction: _action, toolSummary: _summary, ...rest } = args;
       return { toolName: name, input: rest };

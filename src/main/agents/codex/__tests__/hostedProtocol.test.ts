@@ -8,15 +8,29 @@ import { probeCodexHostedProtocol } from '../hostedProtocol.js';
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 
-async function fixture(unsupported?: 'registration' | 'injection' | 'result' | 'command') {
+async function fixture(unsupported?: 'registration' | 'injection' | 'result' | 'result-union-missing' | 'command', responseUnion = false) {
   const root = await mkdtemp(join(tmpdir(), 'hcode-hosted-protocol-'));
   roots.push(root);
   const executable = join(root, 'codex');
+  const responseSchema = responseUnion
+    ? {
+        anyOf: [
+          ...(unsupported === 'result-union-missing' ? [] : [{ $ref: '#/definitions/DynamicToolCallContentItems' }]),
+          { type: 'object', properties: { structuredContent: true, success: { type: 'boolean' } } },
+        ],
+        definitions: {
+          DynamicToolCallContentItems: {
+            type: 'object',
+            properties: { contentItems: { type: 'array' }, success: { type: unsupported === 'result' ? 'string' : 'boolean' } },
+          },
+        },
+      }
+    : { properties: { contentItems: { type: 'array' }, success: { type: unsupported === 'result' ? 'string' : 'boolean' } } };
   const schemas = {
     'v2/ThreadStartParams.json': { properties: unsupported === 'registration' ? {} : { dynamicTools: { type: ['array', 'null'] } } },
     'v2/ThreadInjectItemsParams.json': { properties: unsupported === 'injection' ? {} : { threadId: { type: 'string' }, items: { type: 'array' } } },
     'DynamicToolCallParams.json': { properties: { threadId: {}, turnId: {}, callId: {}, tool: {}, arguments: {} } },
-    'DynamicToolCallResponse.json': { properties: { contentItems: { type: 'array' }, success: { type: unsupported === 'result' ? 'string' : 'boolean' } } },
+    'DynamicToolCallResponse.json': responseSchema,
   };
   await writeFile(executable, `#!${process.execPath}
 const fs = require('node:fs');
@@ -34,12 +48,14 @@ for (const [name, schema] of Object.entries(${JSON.stringify(schemas)})) {
 
 it('根据当前 CLI 协议启用普通宿主工具，不依赖版本号', async () => {
   expect(await probeCodexHostedProtocol(await fixture(), process.env)).toEqual({ supported: true });
+  expect(await probeCodexHostedProtocol(await fixture(undefined, true), process.env)).toEqual({ supported: true });
 });
 
 it.each([
-  ['registration', 'dynamicTools'], ['injection', 'thread/inject_items'], ['result', 'success'],
-] as const)('缺少 %s 能力时返回具体限制', async (unsupported, reason) => {
-  expect(await probeCodexHostedProtocol(await fixture(unsupported), process.env)).toMatchObject({ supported: false, reason: expect.stringContaining(reason) });
+  ['registration', 'dynamicTools', false], ['injection', 'thread/inject_items', false], ['result', 'success', false],
+  ['result', 'success', true], ['result-union-missing', 'contentItems', true],
+] as const)('缺少 %s 能力时返回具体限制', async (unsupported, reason, responseUnion) => {
+  expect(await probeCodexHostedProtocol(await fixture(unsupported, responseUnion), process.env)).toMatchObject({ supported: false, reason: expect.stringContaining(reason) });
 });
 
 it('CLI 无法生成协议时保留原始错误，不冒充支持工具', async () => {

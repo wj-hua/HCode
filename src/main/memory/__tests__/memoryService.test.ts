@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { ChatSendParams } from '../../../shared/types.js';
 import { MEMORY_LIMIT, type MemoryEntry } from '../../../shared/memory.js';
 import { MemoryRepository } from '../memoryRepository.js';
-import { MemoryService } from '../memoryService.js';
+import { MEMORY_INSTRUCTIONS, MemoryService } from '../memoryService.js';
 import { CodexSession } from '../../agents/codex/codexSession.js';
 import type { AppServerClient } from '../../agents/codex/appServerClient.js';
 import { mergeHosted, type HostedRuntime } from '../../sessions/researchRuntime.js';
@@ -47,8 +47,9 @@ function codexFixture() {
     },
   } as unknown as AppServerClient;
   const session = new CodexSession({ client, emitState: event => states.push(event), emitRows: () => {}, emitPermission: () => {}, emitPermissionResolved: () => {}, onThreadId: () => {}, onTurnCompleted: () => {} }, { key: 'test', projectPath: project, permissionMode: 'on-request' });
-  const send = async () => {
+  const send = async (compacted = false) => {
     await session.send('本轮用户要求');
+    if (compacted) session.handleNotification('item/completed', { threadId, turnId: `turn-${turn}`, item: { id: 'compact', type: 'contextCompaction' } });
     session.handleNotification('turn/completed', { threadId, turn: { id: `turn-${turn}`, status: 'completed' } });
     expect(states.at(-1)?.state).toBe('idle');
   };
@@ -57,24 +58,47 @@ function codexFixture() {
 }
 
 describe('普通回合的记忆接入', () => {
-  it('Codex 同一快照仅注入一次，增删后同步新快照且不重新 resume', async () => {
+  it('Codex 记忆说明和快照独立去重，快照更新或恢复原线程时无需重发说明', async () => {
     const fixture = codexFixture();
     try {
       const entry = await service.save({ scope: 'global', content: '首次长期约定' });
+      await fixture.session.configureHosted(service.tools(params(project), new AbortController().signal));
       fixture.session.configureMemory(await service.snapshot(params(project)));
       await fixture.send();
+      await fixture.session.configureHosted(service.tools(params(project), new AbortController().signal));
       fixture.session.configureMemory(await service.snapshot(params(project)));
       await fixture.send();
       expect(fixture.injections()).toHaveLength(1);
+      expect(fixture.injections()[0]).toContain(MEMORY_INSTRUCTIONS);
       expect(fixture.injections()[0]).toContain(entry.content);
       await service.delete(entry.id);
       fixture.session.configureMemory(await service.snapshot(params(project)));
       await fixture.send();
       expect(fixture.injections()).toHaveLength(2);
       expect(fixture.injections()[1]).toContain('暂无保存的记忆');
+      expect(fixture.injections()[1]).not.toContain(MEMORY_INSTRUCTIONS);
       expect(fixture.requests.some(request => request.method === 'thread/resume')).toBe(false);
+      fixture.session.detach('app-server 已退出');
+      await fixture.send();
+      expect(fixture.requests.some(request => request.method === 'thread/resume')).toBe(true);
+      expect(fixture.injections()).toHaveLength(2);
+      await fixture.session.configureHosted(undefined);
       fixture.session.configureMemory(undefined); await fixture.send();
       expect(fixture.injections()).toHaveLength(2);
+    } finally { fixture.session.close(); }
+  });
+
+  it('Codex 上下文压缩后只补发一次记忆说明和快照', async () => {
+    const fixture = codexFixture();
+    try {
+      await fixture.session.configureHosted(service.tools(params(project), new AbortController().signal));
+      fixture.session.configureMemory(await service.snapshot(params(project)));
+      await fixture.send();
+      await fixture.send(true);
+      expect(fixture.injections()).toHaveLength(1);
+      await fixture.send();
+      await fixture.send();
+      expect(fixture.injections()).toEqual([fixture.injections()[0], fixture.injections()[0]]);
     } finally { fixture.session.close(); }
   });
 
@@ -89,6 +113,9 @@ describe('普通回合的记忆接入', () => {
       expect(text).toContain('本线程不能保存记忆'); expect(text).toContain('新建 Codex 会话后可用');
       expect(text).not.toContain('call_agent'); expect(text).not.toContain('委派');
       expect(text).toContain('暂无保存的记忆');
+      expect(text).not.toContain(MEMORY_INSTRUCTIONS);
+      await fixture.send();
+      expect(fixture.injections()).toHaveLength(1);
     } finally { fixture.session.close(); }
   });
 
@@ -102,8 +129,10 @@ describe('普通回合的记忆接入', () => {
       await fixture.session.configureHosted(memory); await fixture.send();
       await fixture.session.configureHosted(delegation); await fixture.send();
       await fixture.session.configureHosted(undefined); await fixture.send();
+      await fixture.session.configureHosted(memory); await fixture.send();
       expect(fixture.requests.filter(request => request.method === 'thread/start')).toHaveLength(1);
       expect(fixture.injections().join('\n')).not.toContain('未注册');
+      expect(fixture.injections().filter(text => text.includes(MEMORY_INSTRUCTIONS))).toHaveLength(1);
     } finally { fixture.session.close(); }
   });
 

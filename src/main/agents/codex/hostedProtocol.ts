@@ -8,15 +8,48 @@ import { z } from 'zod';
 
 const execFileAsync = promisify(execFile);
 const PROBE_TIMEOUT_MS = 15_000;
-const schemaShape = z.object({ properties: z.record(z.string(), z.unknown()) });
+const recordShape = z.record(z.string(), z.unknown());
 const propertyShape = z.object({ type: z.union([z.string(), z.array(z.string())]) });
 export type CodexHostedProtocol = { supported: true } | { supported: false; reason: string };
 
+function resolveRef(root: Record<string, unknown>, node: Record<string, unknown>, seen = new Set<string>()): Record<string, unknown> {
+  const ref = typeof node.$ref === 'string' ? node.$ref : undefined;
+  if (!ref || seen.has(ref)) return node;
+  const match = /^#\/(definitions|\$defs)\/([^/]+)$/.exec(ref);
+  if (!match) return node;
+  const container = recordShape.safeParse(root[match[1]!]);
+  const target = container.success ? recordShape.safeParse(container.data[match[2]!]) : { success: false as const };
+  if (!target.success) return node;
+  seen.add(ref);
+  return resolveRef(root, target.data, seen);
+}
+
+function collectPropertyMaps(root: Record<string, unknown>, node: Record<string, unknown>, seen = new Set<string>()): Record<string, unknown>[] {
+  const resolved = resolveRef(root, node, seen);
+  const direct = recordShape.safeParse(resolved.properties);
+  const maps: Record<string, unknown>[] = direct.success ? [direct.data] : [];
+  for (const key of ['anyOf', 'oneOf'] as const) {
+    const branches = resolved[key];
+    if (!Array.isArray(branches)) continue;
+    for (const branch of branches) {
+      const parsed = recordShape.safeParse(branch);
+      if (parsed.success) maps.push(...collectPropertyMaps(root, parsed.data, new Set(seen)));
+    }
+  }
+  return maps;
+}
+
 function properties(schema: unknown, method: string, names: readonly string[]) {
-  const parsed = schemaShape.parse(schema).properties;
-  const missing = names.filter(name => !Object.hasOwn(parsed, name));
-  if (missing.length) throw new Error(`CLI 协议缺少 ${method}.${missing.join('、')}`);
-  return parsed;
+  const root = recordShape.parse(schema);
+  const candidates = collectPropertyMaps(root, root);
+  if (!candidates.length) throw new Error(`CLI 协议 ${method} 缺少对象属性定义`);
+  const matched = candidates.find(candidate => names.every(name => Object.hasOwn(candidate, name)));
+  if (matched) return matched;
+  const best = candidates.reduce((a, b) =>
+    names.filter(name => Object.hasOwn(b, name)).length > names.filter(name => Object.hasOwn(a, name)).length ? b : a,
+  );
+  const missing = names.filter(name => !Object.hasOwn(best, name));
+  throw new Error(`CLI 协议缺少 ${method}.${missing.join('、')}`);
 }
 
 function requireType(property: unknown, name: string, expected: string) {

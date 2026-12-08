@@ -1,4 +1,4 @@
-import { ArrowRightIcon, CircleCheckIcon, CircleIcon, ListTodoIcon } from "lucide-react";
+import { ArrowRightIcon, CircleCheckIcon, CircleIcon, CircleMinusIcon, CircleXIcon, ListTodoIcon } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { extractPlanStepsFromToolInput, extractPlanStepsFromToolOutput } from "@zcode/shared";
 import type { ZCodePlanStep } from "@zcode/shared";
@@ -15,6 +15,8 @@ const todoTextClasses: Record<ZCodePlanStep["status"], string> = {
   pending: "text-foreground-subtle",
   in_progress: "text-foreground",
   completed: "text-foreground-subtlest line-through",
+  skipped: "text-foreground-subtlest line-through",
+  failed: "text-destructive",
 };
 
 function readTodoPlan(context: ToolCallBlockRenderContext): ZCodePlanStep[] | null {
@@ -42,6 +44,12 @@ function TodoStatusIcon({ status }: { status: ZCodePlanStep["status"] }) {
     // 用静态箭头表达当前项，避免和加载动画语义混在一起。
     return <ArrowRightIcon className="size-3.5 shrink-0 text-foreground" />;
   }
+  if (status === "skipped") {
+    return <CircleMinusIcon className="size-3.5 shrink-0 text-foreground-subtlest" />;
+  }
+  if (status === "failed") {
+    return <CircleXIcon className="size-3.5 shrink-0 text-destructive" />;
+  }
   return <CircleIcon className="size-3.5 shrink-0 text-foreground-subtlest" />;
 }
 
@@ -52,7 +60,8 @@ export function TodoToolCallBlock(context: ToolCallBlockRenderContext) {
   const completedCount = plan?.filter((step) => step.status === "completed").length ?? 0;
   const activeStep =
     plan?.find((step) => step.status === "in_progress") ??
-    plan?.find((step) => step.status !== "completed") ??
+    plan?.find((step) => step.status === "pending") ??
+    plan?.find((step) => step.status === "failed") ??
     plan?.at(-1);
   const kindLabel = intl.formatMessage({ id: "todo.panel.title" });
   const primaryText =
@@ -75,8 +84,8 @@ export function TodoToolCallBlock(context: ToolCallBlockRenderContext) {
     () =>
       plan ? (
         <div className="space-y-1 rounded-xl bg-surface px-3 py-2">
-          {plan.map((step) => (
-            <div key={step.id} className="flex min-w-0 items-center gap-2 py-1">
+          {plan.map((step, index) => (
+            <div key={`${step.id}:${index}`} className="flex min-w-0 items-center gap-2 py-1">
               <TodoStatusIcon status={step.status} />
               <span
                 className={cn("min-w-0 break-words text-ui-base", todoTextClasses[step.status])}
