@@ -22,6 +22,7 @@ import { WORK_MODES, useWorkMode, submissionForMode } from "./workMode";
 import { AgentBadge } from "../AgentBadge";
 import { DraftContextBar } from "./DraftContextBar";
 import { UsageIndicator } from "./UsageIndicator";
+import { AgyAccountBadge } from "./AgyAccountBadge";
 import { QueuedMessages } from "./QueuedMessages";
 import { PromptSuggestionHint } from './PromptSuggestionHint';
 import { promptSuggestionKeyAction, usePromptSuggestion } from './usePromptSuggestion';
@@ -795,6 +796,7 @@ export function Composer({
         <div className="composer-toolbar-secondary ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
             <span className="flex min-w-0 flex-wrap items-center justify-end gap-1 empty:hidden">
+              {conversation.agent === "agy" ? <AgyAccountBadge sessionId={conversation.sessionId} runState={conversation.runState} /> : null}
               <UsageIndicator usage={conversation.usage} />
               {modelGroups.length > 0 ? <ModelConfigSelect
                 composerOptions={{

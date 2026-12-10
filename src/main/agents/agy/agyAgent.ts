@@ -36,6 +36,7 @@ import { GEMINI_MODEL_PREFIX } from "./agyResearchSession.js";
 import { agyContextUsage, agyContextWindowTokens, groupAgyModels, resolveAgyModelInput } from "../../../shared/agyModels.js";
 import { AGY_DATA_DIR, agyHistoryContext, transcriptPath } from "./agyThinkingTranscript.js";
 import { AgySession, type AgyLaunch } from "./agySession.js";
+import { AgyAccountLedger, readAgyLoginAccount, sameAgyAccount, type AgyAccountInfo } from "./agyAccounts.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -239,6 +240,7 @@ function writeCustomTitles(path: string | undefined, titles: ReadonlyMap<string,
 export class AgyAgent implements AgentProvider {
   readonly kind = "agy" as const;
   private readonly sessions = new Map<string, AgySession>();
+  private readonly accounts: AgyAccountLedger | undefined;
   private status: AgentStatus | null = null;
   private models: ModelOption[] | null = null;
   private rawModelIds = new Set<string>();
@@ -261,8 +263,33 @@ export class AgyAgent implements AgentProvider {
     private readonly getPathOverride: () => string,
     private readonly researchRoot: string,
     private readonly customTitlesPath?: string,
+    accountsPath?: string,
   ) {
     this.customTitles = readCustomTitles(customTitlesPath);
+    this.accounts = accountsPath ? new AgyAccountLedger(accountsPath) : undefined;
+  }
+
+  /** 当前 agy 登录账号与会话归属账号；供界面显示，未传会话 id（新会话草稿）时只返回登录账号。 */
+  async accountInfo(sessionId?: string): Promise<AgyAccountInfo> {
+    const login = await readAgyLoginAccount();
+    const owner = sessionId && this.accounts ? await this.accounts.ownerOf(sessionId) : undefined;
+    return { ...(login ? { login } : {}), ...(owner ? { owner } : {}) };
+  }
+
+  /**
+   * 发送前校验账号：会话归属账号与当前登录账号不一致时拒绝发送，提示先切换账号，避免同一会话跨账号续聊。
+   * 归属未知的旧会话在本次发送时绑定到当前登录账号；读不到登录账号时不拦截（由 agy 自身报登录错误）。
+   */
+  private async checkAccount(conversationId: string | undefined, login: string | undefined) {
+    if (!conversationId || !login || !this.accounts) return;
+    const owner = await this.accounts.ownerOf(conversationId);
+    if (!owner) {
+      this.accounts.record(conversationId, login);
+      return;
+    }
+    if (!sameAgyAccount(owner, login)) {
+      throw new Error(`该 agy 会话属于 ${owner}，当前 agy 登录的是 ${login}。请先在「Antigravity」把 CLI 切换到 ${owner} 再发送`);
+    }
   }
 
   async getStatus(refresh = false): Promise<AgentStatus> {
@@ -588,6 +615,8 @@ export class AgyAgent implements AgentProvider {
     }
     const resolved = resolveAgyModelInput(this.modelVariants, params.model, params.effort);
     let session = this.sessions.get(params.sessionKey);
+    const login = await readAgyLoginAccount();
+    await this.checkAccount(session?.sessionId ?? params.resumeSessionId, login);
     if (!session) {
       const settings = await readAgySettings();
       session = new AgySession(
@@ -603,6 +632,7 @@ export class AgyAgent implements AgentProvider {
             this.invalidate([done.projectPath]);
             this.events.quotaStale("agy");
           },
+          onConversationCreated: (sessionId, account) => this.accounts?.record(sessionId, account),
         },
         {
           key: params.sessionKey,
@@ -627,6 +657,7 @@ export class AgyAgent implements AgentProvider {
       if (session.effort !== resolved.effort) await session.setEffort(resolved.effort ?? "");
     }
     session.configureHosted(params.research ? undefined : params.hosted, params.research ? undefined : params.memorySnapshot);
+    session.setLoginAccount(login);
     void session.send(params.text, params.images, params.files, params.executionTurnId);
     return { sessionKey: session.key };
   }

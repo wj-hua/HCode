@@ -199,6 +199,46 @@ describe("Antigravity ACP 会话", () => {
     }
   });
 
+  it("记录新会话的创建账号；登录账号变化后以新账号重启 agy 进程", async () => {
+    const root = await mkdtemp(join(tmpdir(), "hcode-agy-acp-account-"));
+    const sessionId = randomUUID();
+    const program = join(root, "acp-account-mock.cjs");
+    await writeFile(program, acpMockProgram(sessionId), { mode: 0o755 });
+
+    let launches = 0;
+    const created: Array<[string, string]> = [];
+    const outcomes: TurnOutcome[] = [];
+    const session = new AgySession({
+      resolveLaunch: async (_cwd, args) => { launches++; return { path: program, cwd: root, env: {}, args }; },
+      emitRows: () => {},
+      emitState: () => {},
+      emitTurnOutcome: (event) => outcomes.push(event),
+      onSettled: () => {},
+      onConversationCreated: (id, account) => created.push([id, account]),
+    }, {
+      key: randomUUID(),
+      projectPath: root,
+      permissionMode: "bypass",
+      transport: "acp",
+    });
+
+    try {
+      session.setLoginAccount("a@example.com");
+      await session.send("第一轮", [], [], "turn-a");
+      await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+      expect(created).toEqual([[sessionId, "a@example.com"]]);
+
+      session.setLoginAccount("b@example.com");
+      await session.send("第二轮", [], [], "turn-b");
+      await vi.waitFor(() => expect(outcomes).toHaveLength(2));
+      expect(launches).toBe(2);
+      expect(created).toHaveLength(1);
+    } finally {
+      session.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("恢复历史会话时忽略 session/load 重放流，保留实时上下文容量", async () => {
     const root = await mkdtemp(join(tmpdir(), "hcode-agy-acp-load-"));
     const sessionId = randomUUID();

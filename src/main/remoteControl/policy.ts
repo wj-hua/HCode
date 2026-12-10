@@ -52,6 +52,7 @@ const GUARDS: { [C in InvokeChannel]?: Guard<C> } = {
   "codex:subagentMessages": (context, _id, projectPath) => requireProject(context, projectPath),
   "agy:subagents": (context, _id, projectPath) => requireProject(context, projectPath),
   "agy:subagentMessages": (context, _id, projectPath) => requireProject(context, projectPath),
+  "agy:account": allow,
   "chat:send": (context, params) => {
     requireProject(context, params.projectPath);
     requireStagedFiles(context, params.files);

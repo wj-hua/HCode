@@ -68,6 +68,8 @@ export interface AgySessionHost {
   onSettled(session: AgySession): void;
   onSubagentsChanged?(session: AgySession): void;
   emitTurnOutcome?(event: TurnOutcome): void;
+  /** 新会话拿到 id 时回报创建它的 agy 登录账号，用于记录会话归属。 */
+  onConversationCreated?(sessionId: string, account: string): void;
 }
 
 interface AcpPermissionOption {
@@ -130,6 +132,8 @@ export class AgySession {
   private readonly acpPendingPermissions = new Map<string, PendingAcpPermission>();
   /** 当前进程启动时的参数，与现在的设置不同就要重启。 */
   private launchedWith = "";
+  /** 下一次启动进程时 agy 将使用的登录账号；变化会让进程签名失效，从而以新账号重启。 */
+  private loginAccount: string | undefined;
   private state: ChatRunState = "idle";
   private error: string | undefined;
   private protocolError: string | undefined;
@@ -189,6 +193,18 @@ export class AgySession {
     if (this.isBusy) throw new Error("agy 会话仍在运行");
     if (runtime && (this.transport !== "acp" || runtime.root !== this.projectPath)) throw new Error("agy 宿主工具的会话类型或项目归属不匹配");
     this.hostedTools.configure(runtime, this.transport === "acp" ? memorySnapshot : undefined);
+  }
+
+  /**
+   * 发送前由 AgyAgent 同步当前 agy 登录账号。与已运行进程启动时的账号不同，下次确保进程时会以新账号重启，
+   * 避免旧进程续登录时把旧账号写回共用 Token 文件。
+   */
+  setLoginAccount(account: string | undefined) {
+    this.loginAccount = account;
+  }
+
+  private reportCreated(sessionId: string, account: string | undefined) {
+    if (account) this.host.onConversationCreated?.(sessionId, account);
   }
 
   get isBusy(): boolean {
@@ -281,7 +297,7 @@ export class AgySession {
   }
 
   private async ensureProcess(): Promise<AgyProcess> {
-    const signature = JSON.stringify([this.permissionMode, this.model ?? "", this.effort ?? "", this.research?.outputSchema]);
+    const signature = JSON.stringify([this.permissionMode, this.model ?? "", this.effort ?? "", this.research?.outputSchema, this.loginAccount ?? ""]);
     if (this.process?.running && this.launchedWith === signature) return this.process;
     if (this.starting) return this.starting;
     this.process?.dispose();
@@ -294,6 +310,7 @@ export class AgySession {
 
   /** 启动进程并等到 init 事件（带 conversation_id，新会话由此得到 id）。 */
   private async startProcess(signature: string): Promise<AgyProcess> {
+    const launchedAccount = this.loginAccount;
     const agy = new AgyProcess(await this.host.resolveLaunch(this.bounded?.workspace ?? this.projectPath, this.launchArgs()));
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("agy 启动超时")), INIT_TIMEOUT_MS);
@@ -301,6 +318,7 @@ export class AgySession {
         if (event.event === "init") {
           clearTimeout(timer);
           if (typeof event.conversation_id !== "string" || this.sessionId && this.sessionId !== event.conversation_id) { reject(new Error("agy 初始化会话身份缺失或变化")); agy.dispose(); return; }
+          if (!this.sessionId) this.reportCreated(event.conversation_id, launchedAccount);
           this.sessionId = event.conversation_id;
           const init = isRecord(event.init) ? event.init : {};
           try { this.bounded?.validateInit(init, this.model); }
@@ -549,7 +567,7 @@ export class AgySession {
   }
 
   private async ensureAcpProcess(): Promise<AgyAcpProcess> {
-    const signature = JSON.stringify(["acp", this.permissionMode === "bypass", this.hostedTools.signature]);
+    const signature = JSON.stringify(["acp", this.permissionMode === "bypass", this.hostedTools.signature, this.loginAccount ?? ""]);
     if (this.acpProcess?.running && this.launchedWith === signature) return this.acpProcess;
     if (this.acpStarting) return this.acpStarting;
     this.acpProcess?.dispose();
@@ -561,6 +579,7 @@ export class AgySession {
   }
 
   private async startAcpProcess(signature: string): Promise<AgyAcpProcess> {
+    const launchedAccount = this.loginAccount;
     const acp = new AgyAcpProcess(await this.host.resolveLaunch(this.projectPath, this.acpLaunchArgs()));
     this.acpProcess = acp;
     this.clearAcpNativeSettleTimer();
@@ -611,6 +630,7 @@ export class AgySession {
       const returnedId = typeof sessObj.sessionId === "string" ? sessObj.sessionId : undefined;
       if (!this.sessionId) {
         if (!returnedId) throw new Error("agy acp 初始化会话身份缺失");
+        this.reportCreated(returnedId, launchedAccount);
         this.sessionId = returnedId;
       } else if (returnedId && returnedId !== this.sessionId) {
         throw new Error("agy acp 初始化会话身份变化");

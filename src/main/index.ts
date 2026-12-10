@@ -219,6 +219,7 @@ async function bootstrap() {
     () => store.settings.agentPaths.agy,
     join(app.getPath("userData"), "agy-collaboration"),
     join(app.getPath("userData"), "agy-titles.json"),
+    join(app.getPath("userData"), "agy-accounts.json"),
   );
   const agents = new AgentRegistry({
     claude,
@@ -324,6 +325,7 @@ async function bootstrap() {
   handle("codex:subagentMessages", (sessionId, projectPath, agentId) => codex.loadSubagent(sessionId, projectPath, agentId));
   handle("agy:subagents", (sessionId, projectPath) => agy.listSubagents(sessionId, projectPath));
   handle("agy:subagentMessages", (sessionId, projectPath, agentId) => agy.loadSubagent(sessionId, projectPath, agentId));
+  handle("agy:account", (sessionId) => agy.accountInfo(sessionId));
   let searchGeneration = 0;
   handle("sessions:search", (query) => {
     const generation = ++searchGeneration;

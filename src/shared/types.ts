@@ -43,6 +43,14 @@ export interface AgentStatus {
   error?: string;
 }
 
+/** agy 会话账号：当前 CLI 登录账号与会话归属账号（只含邮箱）。 */
+export interface AgyAccountInfo {
+  /** 当前 agy CLI 登录的账号；读不到时省略。 */
+  login?: string;
+  /** 会话归属的账号（创建它的账号）；新会话或无法确定时省略。 */
+  owner?: string;
+}
+
 export type ExtensionAgent = "claude" | "codex";
 
 export interface McpEntry {
