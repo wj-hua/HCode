@@ -22,7 +22,7 @@ import { WORK_MODES, useWorkMode, submissionForMode } from "./workMode";
 import { AgentBadge } from "../AgentBadge";
 import { DraftContextBar } from "./DraftContextBar";
 import { UsageIndicator } from "./UsageIndicator";
-import { AgyAccountBadge } from "./AgyAccountBadge";
+import { AgyAccountBadge, AgyAccountNotice, useAgyAccount } from "./AgyAccountBadge";
 import { QueuedMessages } from "./QueuedMessages";
 import { PromptSuggestionHint } from './PromptSuggestionHint';
 import { promptSuggestionKeyAction, usePromptSuggestion } from './usePromptSuggestion';
@@ -415,6 +415,7 @@ export function Composer({
 
   const canSend = Boolean(text.trim() || images.length > 0 || files.length > 0);
 
+  const agyAccount = useAgyAccount(conversation.agent === "agy", conversation.sessionId, conversation.runState);
   const submission = submissionForMode(workMode, { text, imageCount: images.length, fileCount: files.length, busy: running || conversation.queue.length > 0, activeCollaboration: Boolean(activeCollaboration) });
   const attachmentBlocked = submissionForMode("collaboration", { text: "goal", imageCount: images.length, fileCount: files.length, busy: false, activeCollaboration: false }).reason;
 
@@ -439,7 +440,7 @@ export function Composer({
   };
 
   const submit = () => {
-    if (!canSend || conversation.loading || adding || uploadBlocked || submitting || submission.reason) return;
+    if (!canSend || conversation.loading || adding || uploadBlocked || submitting || submission.reason || agyAccount.mismatch) return;
     if (submission.action === "plan") {
       setSidePanel({ type: "collaboration", viewId: conversation.viewId, intent: "plan" });
       return;
@@ -541,6 +542,7 @@ export function Composer({
         这个会话正在某个终端的 claude 中运行。在这里继续发送会与终端同时写入同一会话，建议先在终端里退出。
       </div>
     ) : null}
+    <AgyAccountNotice state={agyAccount} />
     <QueuedMessages conversation={conversation} onEdit={editQueued} />
     <div className={cn(isDraft && "rounded-2xl bg-surface shadow-xl/5")}>
     {isDraft ? <DraftContextBar conversation={conversation} className="p-1.5" /> : null}
@@ -796,7 +798,7 @@ export function Composer({
         <div className="composer-toolbar-secondary ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
             <span className="flex min-w-0 flex-wrap items-center justify-end gap-1 empty:hidden">
-              {conversation.agent === "agy" ? <AgyAccountBadge sessionId={conversation.sessionId} runState={conversation.runState} /> : null}
+              {conversation.agent === "agy" ? <AgyAccountBadge state={agyAccount} /> : null}
               <UsageIndicator usage={conversation.usage} />
               {modelGroups.length > 0 ? <ModelConfigSelect
                 composerOptions={{
@@ -845,7 +847,7 @@ export function Composer({
                 <Button
                   type="submit"
                   size={submission.action === "plan" ? "sm" : "icon-md"}
-                  disabled={!canSend || conversation.loading || adding > 0 || uploadBlocked || submitting || Boolean(submission.reason)}
+                  disabled={!canSend || conversation.loading || adding > 0 || uploadBlocked || submitting || Boolean(submission.reason) || agyAccount.mismatch}
                   aria-label={WORK_MODES[workMode].action}
                   className="cursor-pointer gap-1 rounded-lg bg-brand text-ui-base text-foreground-inverse hover:bg-brand/80"
                 >
