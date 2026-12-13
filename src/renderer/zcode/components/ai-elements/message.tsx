@@ -15,7 +15,7 @@ import { createMathPlugin } from "@streamdown/math";
 import { mermaid } from "@streamdown/mermaid";
 import type { EditorInfo, FileStat, OpenInEditorOptions } from "@zcode/shared";
 import type { UIMessage } from "ai";
-import { ChevronLeftIcon, ChevronRightIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon, CopyIcon, ExternalLinkIcon, FolderOpenIcon } from "lucide-react";
 import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
 import type {
   ComponentProps,
@@ -48,6 +48,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu.js";
+import { toast } from "@/components/ui/toast.js";
 import { MarkdownBlockquote } from "@/components/ai-elements/markdown-blockquote.js";
 import {
   MarkdownListItem,
@@ -86,7 +87,7 @@ import { stripBalancedAssistantPathQuotes } from "@/lib/assistantPathQuotes.js";
 import { getPathLeaf } from "@/lib/path.js";
 import { getWorkspaceFileRelativePath } from "@/workspace-file-tree/model.js";
 import { resolveWorkspaceEditorSelection } from "@/lib/workspaceEditorSelection.js";
-import { sortInstalledEditorsForFileTree } from "@/workspace-file-tree/helpers.js";
+import { getFileManagerLabel, sortInstalledEditorsForFileTree } from "@/workspace-file-tree/helpers.js";
 import type { CodePreviewSettings } from "@/lib/codePreviewSettings.js";
 import { DEFAULT_CODE_PREVIEW_SETTINGS } from "@/lib/codePreviewSettings.js";
 import { useZCodeStore } from "@/store/StoreProvider.js";
@@ -104,6 +105,7 @@ import { createPlainFilePathRemarkPlugin } from "@/lib/plainFilePathRemarkPlugin
 import { windowsFileLinkEscapeRemarkPlugin } from "@/lib/windowsFileLinkEscapeRemarkPlugin.js";
 import { projectZCodeFileCitations } from "@/lib/zcodeFileCitation.js";
 import { rewriteMarkdownArtifactImageSources } from "@zcode/shared";
+import { isRemote } from "@app/bridge";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
   from: UIMessage["role"];
@@ -1168,6 +1170,18 @@ function MessageFileLink({ className, fileIconSrc, fileLink, onOpen }: MessageFi
     }
   }, [editorsLoaded, fileLink.path, loadingEditors, platform]);
 
+  const handleShowInFileManager = async () => {
+    try {
+      await platform.openInFileManager(fileLink.path);
+    } catch (error) {
+      logger.warn("[MessageResponse] 在文件管理器中显示文件失败", {
+        path: fileLink.path,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      toast(intl.formatMessage({ id: "appHeader.openInFileManagerFailed" }));
+    }
+  };
+
   const handleOpenInEditor = (editor: EditorInfo) => {
     if (!services) {
       logger.warn("[MessageResponse] 无法确认 markdown 链接文件类型", {
@@ -1222,6 +1236,12 @@ function MessageFileLink({ className, fileIconSrc, fileLink, onOpen }: MessageFi
         <ContextMenuItem onSelect={onOpen}>
           {intl.formatMessage({ id: "common.open" })}
         </ContextMenuItem>
+        {!isRemote && !openInEditorContext.isRemoteWorkspace && (
+          <ContextMenuItem onSelect={() => void handleShowInFileManager()}>
+            <FolderOpenIcon className="size-4" />
+            {getFileManagerLabel(intl)}
+          </ContextMenuItem>
+        )}
         <ContextMenuSeparator />
         {selectedEditor ? (
           sortedEditors.map((editor) => (
