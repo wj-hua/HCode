@@ -181,7 +181,7 @@ describe("appStore 标签交互与重启恢复", () => {
       if (channel === "tabs:save") return undefined;
       if (channel === "workspace:conversation") return WORKSPACE;
       if (channel === "projects:list") return [];
-      if (channel === "projects:takeExternalPaths") return [];
+      if (channel === "projects:takeExternalPaths" || channel === "sessions:takeExternalRequests") return [];
       if (channel === "agent:status") return [];
       if (channel === "sessions:list") return [];
       if (channel === "sessions:load") return { rows: [{ rowId: 1, kind: "userInput", text: "你好", turnId: "t1" }] };
@@ -261,7 +261,7 @@ describe("appStore 标签交互与重启恢复", () => {
       if (channel === "tabs:get") return saved;
       if (channel === "workspace:conversation") return WORKSPACE;
       if (channel === "projects:list") return [];
-      if (channel === "projects:takeExternalPaths") return [];
+      if (channel === "projects:takeExternalPaths" || channel === "sessions:takeExternalRequests") return [];
       if (channel === "agent:status") return [];
       if (channel === "sessions:list") return [];
       if (channel === "sessions:load") return { rows: [] };
@@ -327,7 +327,7 @@ describe("appStore 标签交互与重启恢复", () => {
       if (channel === "tabs:get") return saved;
       if (channel === "workspace:conversation") return WORKSPACE;
       if (channel === "projects:list") return [];
-      if (channel === "projects:takeExternalPaths") return [];
+      if (channel === "projects:takeExternalPaths" || channel === "sessions:takeExternalRequests") return [];
       if (channel === "agent:status") return [];
       if (channel === "sessions:list") return [];
       if (channel === "sessions:load") return { rows: [] };
@@ -351,7 +351,7 @@ describe("appStore 标签交互与重启恢复", () => {
       if (channel === "tabs:get") return saved;
       if (channel === "workspace:conversation") return WORKSPACE;
       if (channel === "projects:list") return [];
-      if (channel === "projects:takeExternalPaths") return [];
+      if (channel === "projects:takeExternalPaths" || channel === "sessions:takeExternalRequests") return [];
       if (channel === "agent:status") return [];
       if (channel === "sessions:list") return [];
       if (channel === "tabs:save") return undefined;

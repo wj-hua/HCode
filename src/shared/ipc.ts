@@ -125,6 +125,8 @@ export interface InvokeMap {
   "projects:add": [[], Project | null];
   "projects:addPath": [[path: string, create: boolean], Project];
   "projects:takeExternalPaths": [[], string[]];
+  "sessions:takeExternalRequests": [[], import("./externalLinks.js").ExternalSessionRequest[]];
+  "sessions:resolve": [[agent: AgentKind, sessionId: string], SessionSummary | null];
   "projects:browseDirectories": [[path: string | null, showHidden: boolean], ProjectDirectoryListing];
   "projects:setPinned": [[path: string, pinned: boolean], void];
   "projects:reorder": [[paths: string[]], void];
@@ -228,6 +230,7 @@ export interface EventMap {
   "app:menuCommand": { command: AppCommand; index?: number; fromAccelerator?: boolean };
   "sessions:indexChanged": { projectPaths: string[] };
   "projects:externalPathsAvailable": void;
+  "sessions:externalRequestsAvailable": void;
   "chat:rows": ChatRowsEvent;
   "chat:state": ChatStateEvent;
   "chat:commands": SlashCommandsEvent;
@@ -279,6 +282,8 @@ export const INVOKE_CHANNELS: readonly InvokeChannel[] = [
   "projects:add",
   "projects:addPath",
   "projects:takeExternalPaths",
+  "sessions:takeExternalRequests",
+  "sessions:resolve",
   "projects:browseDirectories",
   "projects:setPinned",
   "projects:reorder",
@@ -359,6 +364,7 @@ export const EVENT_CHANNELS: readonly EventChannel[] = [
   "app:menuCommand",
   "sessions:indexChanged",
   "projects:externalPathsAvailable",
+  "sessions:externalRequestsAvailable",
   "chat:rows",
   "chat:state",
   "chat:commands",
