@@ -12,6 +12,7 @@ import { mergeHosted } from './sessions/researchRuntime.js';
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, net, powerMonitor, powerSaveBlocker, protocol, shell } from "electron";
 import type { EventChannel, EventMap, InvokeChannel, InvokeMap } from "../shared/ipc.js";
+import { parseExternalLink, type ExternalSessionRequest } from "../shared/externalLinks.js";
 import { AGENTS } from "../shared/agents.js";
 import { BACKGROUND_IMAGE_EXTENSIONS, BACKGROUND_VIDEO_EXTENSIONS, getDefaultModel } from "../shared/types.js";
 import type { AgentKind, ChatStateEvent } from "../shared/types.js";
@@ -70,21 +71,23 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow: BrowserWindow | null = null;
 const externalProjectPaths: string[] = [];
+const externalSessionRequests: ExternalSessionRequest[] = [];
 /** 普通回合可接入 HCode 委派/记忆工具的 CLI；agy 经会话级 loopback MCP 接入。 */
 const HOSTED_TOOL_AGENTS: ReadonlySet<AgentKind> = new Set(['claude', 'codex', 'agy']);
 let showMainWindow: (() => void) | undefined;
 app.on("open-url", (event, rawURL) => {
   event.preventDefault();
-  try {
-    const url = new URL(rawURL);
-    const path = url.searchParams.get("path");
-    if (url.protocol !== "hcode:" || url.hostname !== "open-project" || !path) return;
-    externalProjectPaths.push(path);
+  const target = parseExternalLink(rawURL);
+  if (!target) return;
+  if (target.kind === "project") {
+    externalProjectPaths.push(target.path);
     showMainWindow?.();
     send("projects:externalPathsAvailable", undefined);
-  } catch {
-    // 忽略格式错误的外部链接。
+    return;
   }
+  externalSessionRequests.push(target.request);
+  showMainWindow?.();
+  send("sessions:externalRequestsAvailable", undefined);
 });
 let shellEnv: Record<string, string> = {};
 let remote: RemoteControlService | null = null;
@@ -271,6 +274,15 @@ async function bootstrap() {
     return project;
   });
   handle("projects:takeExternalPaths", () => externalProjectPaths.splice(0));
+  handle("sessions:takeExternalRequests", () => externalSessionRequests.splice(0));
+  handle("sessions:resolve", async (agent, sessionId) => {
+    const target = sessionId.toLowerCase();
+    const findMatch = (list: Awaited<ReturnType<typeof agents.allSessions>>) =>
+      list.find((session) => session.agent === agent && session.id.toLowerCase() === target) ?? null;
+    const cached = findMatch(await agents.allSessions());
+    if (cached) return cached;
+    return findMatch(await agents.allSessions(true));
+  });
   handle("projects:browseDirectories", (path, showHidden) => browseProjectDirectories(path, showHidden));
   handle("projects:setPinned", (path, pinned) => {
     if (path === conversationWorkspace.path) throw new Error("对话目录不支持项目置顶");

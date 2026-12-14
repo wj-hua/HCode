@@ -1,7 +1,8 @@
-// 通知深链（远程网页）：推送点按后以 `?agent=&session=&project=` 打开网页，初始化时直接定位到对应会话。
-// 参数来自外部链接，这里只校验格式；项目是否允许远程访问由主进程的远程 policy 裁决。
+// 通知深链与外部应用深链（hcode://open-session）：参数校验与会话定位。
+// 远程网页参数来自 URL 查询串，本机外部请求来自主进程队列；项目权限仍由主进程 policy 裁决。
 import { AGENTS } from "@hcode/shared/agents";
-import type { AgentKind } from "@hcode/shared/types";
+import type { ExternalSessionRequest } from "@hcode/shared/externalLinks";
+import type { AgentKind, SessionSummary } from "@hcode/shared/types";
 import { hcode } from "../bridge";
 import type { AppState } from "./appStore";
 
@@ -15,6 +16,7 @@ export interface SessionLink {
 }
 
 type SessionLinkState = Pick<AppState, "openSession" | "toggleProject">;
+type ExternalSessionState = Pick<AppState, "openSession" | "toggleProject" | "projects">;
 
 export function parseSessionLink(search: string): SessionLink | null {
   const params = new URLSearchParams(search);
@@ -44,4 +46,35 @@ export async function openSessionLink(get: () => SessionLinkState, link: Session
   if (!summary) throw new Error("通知对应的会话不存在或已删除");
   get().toggleProject(link.projectPath, true);
   void get().openSession(summary);
+}
+
+/**
+ * 打开外部应用通过 hcode://open-session 发来的会话跳转请求：
+ * 优先按 (agent, sessionId) 从索引解析完整摘要；索引未命中时（如已归档 Codex 会话）
+ * 在具备足够定位信息的前提下退回到直接按引用加载，不污染侧栏项目列表。
+ */
+export async function openExternalSessionRequest(
+  get: () => ExternalSessionState,
+  request: ExternalSessionRequest,
+): Promise<void> {
+  const resolved = await hcode.invoke("sessions:resolve", request.agent, request.sessionId);
+  const summary = resolved ?? fallbackExternalSummary(request);
+  if (!summary) throw new Error("目标会话不存在或已删除");
+  if (summary.projectPath && get().projects.some(project => project.path === summary.projectPath)) {
+    get().toggleProject(summary.projectPath, true);
+  }
+  await get().openSession(summary);
+}
+
+function fallbackExternalSummary(request: ExternalSessionRequest): SessionSummary | null {
+  if (request.agent !== "codex" && !request.projectPath) return null;
+  const now = Date.now();
+  return {
+    id: request.sessionId,
+    agent: request.agent,
+    projectPath: request.projectPath ?? "",
+    title: request.title || request.sessionId,
+    createdAt: now,
+    updatedAt: now,
+  };
 }

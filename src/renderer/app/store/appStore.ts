@@ -43,7 +43,7 @@ import { selectConversationWorkspace } from "./conversationWorkspaceActions";
 import { SessionViewSync } from "./sessionViewSync";
 import { refreshConversation, refreshSessionList } from "./refreshActions";
 import { loadRemoteHistory, mergeHistoryRows } from "./remoteHistoryActions";
-import { openSessionLink, takeSessionLink } from "./sessionLinkActions";
+import { openExternalSessionRequest, openSessionLink, takeSessionLink } from "./sessionLinkActions";
 import { restoreMessageAttachments } from "./messageAttachments";
 import { canSteer, steerConversation } from "./turnSteerActions";
 import { isTurnStartInput } from "@hcode/shared/conversationTurns";
@@ -498,6 +498,9 @@ export const useAppStore = create<AppState>((set, get) => {
     hcode.on("projects:externalPathsAvailable", () => {
       if (get().ready) void openExternalProjects();
     });
+    hcode.on("sessions:externalRequestsAvailable", () => {
+      if (get().ready) void openExternalSessions();
+    });
     hcode.on('chat:promptSuggestion', event => usePromptSuggestionStore.getState().accept(event));
     hcode.on("chat:rows", (event) => {
       const { sessionKey } = event;
@@ -587,6 +590,17 @@ export const useAppStore = create<AppState>((set, get) => {
         else get().newChat(project.path);
       } catch (error) {
         toast(`打开文件夹失败：${errorMessage(error)}`, { variant: "warning" });
+      }
+    }
+  };
+
+  const openExternalSessions = async () => {
+    const requests = await hcode.invoke("sessions:takeExternalRequests");
+    for (const request of requests) {
+      try {
+        await openExternalSessionRequest(get, request);
+      } catch (error) {
+        toast(`打开外部会话失败：${errorMessage(error)}`, { variant: "warning" });
       }
     }
   };
@@ -1003,7 +1017,10 @@ export const useAppStore = create<AppState>((set, get) => {
       }
 
       set({ ready: true });
-      if (!isRemote) await openExternalProjects();
+      if (!isRemote) {
+        await openExternalProjects();
+        await openExternalSessions();
+      }
       await get().refreshAgentStatuses();
     },
 

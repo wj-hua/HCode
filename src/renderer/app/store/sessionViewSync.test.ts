@@ -35,7 +35,7 @@ beforeEach(async () => {
   invoke.mockReset();
   invoke.mockImplementation(async channel => {
     if (channel === "settings:get") return { ...DEFAULT_SETTINGS, notifyOnFinish: false };
-    if (channel === "projects:list" || channel === "projects:takeExternalPaths" || channel === "agent:status" || channel === "sessions:list") return [];
+    if (channel === "projects:list" || channel === "projects:takeExternalPaths" || channel === "sessions:takeExternalRequests" || channel === "agent:status" || channel === "sessions:list") return [];
     if (channel === "sessions:load") return { summary, rows: [response("旧历史")] };
     if (channel === "chat:close") return;
     throw new Error(`未配置的 IPC: ${channel}`);
