@@ -7,7 +7,8 @@ import { CodexSession } from "../codexSession.js";
 function fixture() {
   const outcomes: TurnOutcome[] = [];
   let nextTurn = 0;
-  const client = { running: true, ensureStarted: async () => {}, request: async (method: string) => {
+  // 模拟已协商实验 API 的 CLI，研究回合才会走到工具目录核验，而不是被能力检测提前拦下。
+  const client = { running: true, experimentalApi: true, ensureStarted: async () => {}, request: async (method: string) => {
     if (method === "config/read") return { config: {} };
     if (method === "thread/start") return { thread: { id: "thread" } };
     if (method === "turn/start") return { turn: { id: `turn-${++nextTurn}` } };
