@@ -19,6 +19,7 @@ import {
   type JsonRecord,
   type UserAttachment,
 } from "../rowProjectorBase.js";
+import { ClaudeTaskBoard, isClaudeTaskTool } from "./claudeTaskBoard.js";
 
 
 /** getSessionMessages 与 SDKMessage 的公共子集；只按需读取字段。 */
@@ -99,10 +100,16 @@ export class ClaudeRowProjector extends RowProjectorBase {
   private streamMessageId: string | null = null;
   private readonly streamBlocks = new Map<number, number>();
   private readonly streamQueues = new Map<string, StreamQueue>();
+  private readonly taskBoard = new ClaudeTaskBoard();
+  /** 等待结果的任务工具调用（toolUseId → 名称与参数）；这类调用不单独成行，汇总进待办卡片。 */
+  private readonly taskCalls = new Map<string, { name: string; input: JsonRecord }>();
+  private taskPlanRowId: number | null = null;
 
   protected override onTurnClosed() {
     this.streamBlocks.clear();
     this.streamMessageId = null;
+    this.taskCalls.clear();
+    this.taskPlanRowId = null;
   }
 
   // ───────────────────────── 记录消费 ─────────────────────────
@@ -183,10 +190,15 @@ export class ClaudeRowProjector extends RowProjectorBase {
 
   private consumeToolResult(block: JsonRecord, at: number) {
     const toolUseId = typeof block.tool_use_id === "string" ? block.tool_use_id : "";
+    const isError = block.is_error === true;
+    const taskCall = this.taskCalls.get(toolUseId);
+    if (taskCall) {
+      this.taskCalls.delete(toolUseId);
+      if (!isError && this.taskBoard.apply(taskCall.name, taskCall.input, toolResultText(block.content))) this.publishTaskPlan(at);
+    }
     const rowId = this.toolRows.get(toolUseId);
     if (rowId === undefined) return;
     const text = truncate(toolResultText(block.content));
-    const isError = block.is_error === true;
     // 用户在审批卡片上拒绝过的工具，Claude 回传的 tool_result 也是 is_error，保持“已取消”
     const alreadyCancelled = (this.rows.get(rowId) as ToolCallRow | undefined)?.status === "cancelled";
     const cancelled =
@@ -231,7 +243,9 @@ export class ClaudeRowProjector extends RowProjectorBase {
           const name = typeof block.name === "string" ? block.name : "tool";
           const input = isRecord(block.input) ? block.input : {};
           const existing = this.toolRows.get(id);
-          if (existing === undefined) {
+          if (existing === undefined && isClaudeTaskTool(name)) {
+            this.taskCalls.set(id, { name, input });
+          } else if (existing === undefined) {
             this.createToolRow(id, name, input, at, block.type === "server_tool_use" ? "success" : "running");
           } else {
             this.patch<ToolCallRow>(existing, (row) => ({
@@ -355,7 +369,8 @@ export class ClaudeRowProjector extends RowProjectorBase {
         } else if (block.type === "tool_use" || block.type === "server_tool_use") {
           const id = typeof block.id === "string" ? block.id : `tool-${this.nextRowId}`;
           const name = typeof block.name === "string" ? block.name : "tool";
-          if (!this.toolRows.has(id)) {
+          // 任务工具等完整参数到达后汇总进待办卡片，流式阶段不建行。
+          if (!this.toolRows.has(id) && !isClaudeTaskTool(name)) {
             const rowId = this.createToolRow(id, name, undefined, at, "inputStreaming");
             this.streamBlocks.set(index, rowId);
           }
@@ -380,6 +395,17 @@ export class ClaudeRowProjector extends RowProjectorBase {
       default:
         break;
     }
+  }
+
+  /** 任务清单变化 → 本轮的 TodoWrite 卡片（每轮一张，原地更新），供时间线与底部待办面板共用。 */
+  private publishTaskPlan(at: number) {
+    const input = { todos: this.taskBoard.todos() };
+    this.ensureTurn(at);
+    if (this.taskPlanRowId === null) {
+      this.taskPlanRowId = this.createToolRow(`claude-tasks-${this.turn?.turnId ?? at}`, "TodoWrite", input, at, "success");
+      return;
+    }
+    this.patch<ToolCallRow>(this.taskPlanRowId, (row) => ({ ...row, input, inputText: JSON.stringify(input) }));
   }
 
   private consumeSystem(record: ClaudeRecord, at: number) {

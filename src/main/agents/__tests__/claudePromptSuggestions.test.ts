@@ -69,6 +69,11 @@ it('单独停止活动后台任务并等待原生终态，拒绝未知或已结�
   await expect(data.session.stopBackgroundTask('monitor')).rejects.toThrow('不存在或已结束');
 });
 
+it('普通会话开启 Claude 任务工具，供待办卡片汇总', async () => {
+  const data = fixture(); await data.start();
+  expect(sdk.query.mock.calls[0]![0].options.env).toMatchObject({ CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' });
+});
+
 it('普通会话启用原生建议，result 后继续接收建议并关联原回合，不再次运行或改动终态', async () => {
   const data = fixture(); await data.start();
   expect(sdk.query.mock.calls[0]![0].options.promptSuggestions).toBe(true);

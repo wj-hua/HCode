@@ -330,7 +330,9 @@ export class ClaudeSession {
         cwd: this.projectPath,
         ...(this.sessionId ? { resume: this.sessionId } : {}),
         pathToClaudeCodeExecutable: this.host.claudePath,
-        env: this.host.env,
+        // Claude Code 2.1.x 默认不给 SDK 会话提供任务工具，开启后模型才会产出 TaskCreate/TaskUpdate，
+        // 由投影器汇总成待办卡片；研究回合 tools: [] 不受影响，用户显式设置的值优先。
+        env: { ...this.host.env, CLAUDE_CODE_ENABLE_TODO_TOOLS: this.host.env.CLAUDE_CODE_ENABLE_TODO_TOOLS ?? "1" },
         permissionMode: permissionMode as ClaudePermissionMode,
         // 允许用户在会话中途切换到“完全放行”；是否真的放行仍由 permissionMode 决定
         allowDangerouslySkipPermissions: true,

@@ -279,3 +279,64 @@ describe("Claude 实时流", () => {
     expect(ofKind(rows, "turnHeader")[0]?.state).toBe("completedInterrupted");
   });
 });
+
+describe("Claude 任务工具 → 待办卡片", () => {
+  const create = (id: string, subject: string, seconds: number) =>
+    assistant([{ type: "tool_use", id, name: "TaskCreate", input: { subject, description: subject } }], seconds, `msg_${id}`);
+  const update = (id: string, input: Record<string, unknown>, seconds: number) =>
+    assistant([{ type: "tool_use", id, name: "TaskUpdate", input }], seconds, `msg_${id}`);
+  const result = (id: string, content: string, seconds: number, isError = false) =>
+    user([{ type: "tool_result", tool_use_id: id, content, ...(isError ? { is_error: true } : {}) }], seconds);
+  const todosOf = (rows: ReturnType<ClaudeRowProjector["snapshot"]>) =>
+    ofKind(rows, "toolCall").filter((row) => row.toolName === "TodoWrite").map((row) => row.input);
+
+  it("同一轮的创建与更新汇总成一张 TodoWrite 卡片，任务工具本身不单独成行", () => {
+    const rows = projectHistory([
+      user("开始", 0, { uuid: "u1" }),
+      create("c1", "读代码", 1), result("c1", "Task #1 created successfully: 读代码", 2),
+      create("c2", "写测试", 3), result("c2", "Task #2 created successfully: 写测试", 4),
+      update("u-1", { taskId: "1", status: "in_progress" }, 5), result("u-1", "Updated task #1 status", 6),
+    ]).snapshot();
+    expect(ofKind(rows, "toolCall").map((row) => row.toolName)).toEqual(["TodoWrite"]);
+    expect(todosOf(rows)).toEqual([{ todos: [{ content: "读代码", status: "in_progress" }, { content: "写测试", status: "pending" }] }]);
+  });
+
+  it("清单跨轮保留：下一轮新卡片含旧任务，删除的任务移出，失败的调用不改变清单", () => {
+    const rows = projectHistory([
+      user("一", 0, { uuid: "u1" }),
+      create("c1", "甲", 1), result("c1", "Task #1 created successfully: 甲", 2),
+      create("c2", "乙", 3), result("c2", "Task #2 created successfully: 乙", 4),
+      user("二", 10, { uuid: "u2" }),
+      update("u-1", { taskId: "1", status: "completed" }, 11), result("u-1", "Updated task #1 status", 12),
+      update("u-2", { taskId: "2", status: "deleted" }, 13), result("u-2", "Updated task #2 deleted", 14),
+      update("u-3", { taskId: "1", status: "pending" }, 15), result("u-3", "Task not found", 16, true),
+    ]).snapshot();
+    const cards = ofKind(rows, "toolCall").filter((row) => row.toolName === "TodoWrite");
+    expect(cards.map((row) => row.turnId)).toEqual(["u1", "u2"]);
+    expect(cards[1]!.input).toEqual({ todos: [{ content: "甲", status: "completed" }] });
+  });
+
+  it("TaskList 结果整体对齐清单；格式无法识别时保持原样", () => {
+    const projector = new ClaudeRowProjector();
+    const mirror = new RowsMirror(projector);
+    projector.beginUserTurn("x", T0, "u1");
+    projector.consume(create("c1", "甲", 1));
+    projector.consume(result("c1", "Task #1 created successfully: 甲", 2));
+    projector.consume(assistant([{ type: "tool_use", id: "l1", name: "TaskList", input: {} }], 3, "msg_l1"));
+    projector.consume(result("l1", "#1 [completed] 甲\n#3 [pending] 丙", 4));
+    projector.consume(assistant([{ type: "tool_use", id: "l2", name: "TaskList", input: {} }], 5, "msg_l2"));
+    projector.consume(result("l2", "No tasks found", 6));
+    const rows = mirror.flush();
+    expect(rows).toEqual(projector.snapshot());
+    expect(todosOf(rows)).toEqual([{ todos: [{ content: "甲", status: "completed" }, { content: "丙", status: "pending" }] }]);
+  });
+
+  it("流式阶段的任务工具不建行", () => {
+    const projector = new ClaudeRowProjector();
+    projector.beginUserTurn("x", T0, "u1");
+    projector.consume({ type: "stream_event", event: { type: "message_start", message: { id: "m1" } } });
+    projector.consume({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "c1", name: "TaskCreate" } } });
+    projector.consume({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "{\"subject\"" } } });
+    expect(ofKind(projector.snapshot(), "toolCall")).toHaveLength(0);
+  });
+});
