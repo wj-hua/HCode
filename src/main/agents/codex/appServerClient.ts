@@ -5,6 +5,10 @@ import { realpath } from "node:fs/promises";
 import { dirname } from "node:path";
 import { EventEmitter } from "node:events";
 
+// 新版 codex（0.177.4 实测）默认不再向模型提供 update_plan，计划不再触发 turn/plan/updated，HCode 待办卡片与面板随之缺失。
+// 启动时显式开启；只影响 HCode 自己的 app-server 进程，不改用户的 config.toml。
+const APP_SERVER_ARGS = ["app-server", "-c", "tools.update_plan.enabled=true"];
+
 export interface JsonRpcMessage {
   id?: number | string;
   method?: string;
@@ -66,7 +70,7 @@ export class AppServerClient extends EventEmitter {
     this.experimentalApi = experimentalApi === true;
     this.hostedToolsUnavailableReason = hostedToolsUnavailableReason;
     this.executableDirs = [...new Set([dirname(path), dirname(await realpath(path))])];
-    const child = spawn(path, ["app-server"], { env, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(path, APP_SERVER_ARGS, { env, stdio: ["pipe", "pipe", "pipe"] });
     this.child = child;
     this.buffer = "";
     child.stdout.setEncoding("utf8");
