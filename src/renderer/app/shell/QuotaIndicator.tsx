@@ -129,6 +129,7 @@ function GroupBlock({ group, now }: { group: QuotaGroup; now: number }) {
 }
 
 function AgentSection({ quota, now }: { quota: AgentQuota; now: number }) {
+  const effectiveNow = Math.max(now, quota.updatedAt);
   return (
     <div className="space-y-1.5 rounded-xl border border-border/60 bg-surface/35 px-2.5 py-2 transition-colors hover:bg-surface/50">
       <div className="flex items-center justify-between gap-1.5">
@@ -163,7 +164,7 @@ function AgentSection({ quota, now }: { quota: AgentQuota; now: number }) {
       ) : (
         <div className="space-y-1">
           {quota.groups.map((group, index) => (
-            <GroupBlock key={group.name ?? index} group={group} now={now} />
+            <GroupBlock key={group.name ?? index} group={group} now={effectiveNow} />
           ))}
         </div>
       )}
@@ -233,7 +234,7 @@ export function QuotaIndicator() {
             <span className="text-ui-xs font-semibold tracking-tight text-foreground">订阅额度</span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-border/50 bg-surface px-2 py-0.5 text-[10px] font-medium text-foreground-subtle">
               <span className={cn("size-1.5 rounded-full", loading ? "animate-pulse bg-amber-400" : "bg-emerald-500")} />
-              {loading ? "更新中..." : updatedAt > 0 ? `更新于 ${formatRelativeTime(updatedAt, now)}` : "刚刚"}
+              {loading ? "更新中..." : updatedAt > 0 ? `更新于 ${formatRelativeTime(updatedAt, Math.max(now, updatedAt))}` : "刚刚"}
             </span>
           </div>
           <Button

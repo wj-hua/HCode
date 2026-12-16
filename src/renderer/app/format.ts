@@ -37,8 +37,10 @@ export function shortenHome(path: string): string {
 
 /** 额度重置倒计时，如 “3 小时 36 分后重置”。 */
 export function formatResetIn(resetsAt: number, now = Date.now()): string {
-  const minutes = Math.ceil((resetsAt - now) / 60_000);
-  if (minutes <= 0) return "即将重置";
+  const diff = resetsAt - now;
+  if (diff <= 0) return "即将重置";
+  // 向下取整避免服务端时钟偏差或秒级取整使 5 小时窗口多出几秒时显示成 “5 小时 1 分”；不足 1 分钟按 1 分钟计。
+  const minutes = Math.max(1, Math.floor(diff / 60_000));
   if (minutes < 60) return `${minutes} 分钟后重置`;
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return minutes % 60 ? `${hours} 小时 ${minutes % 60} 分后重置` : `${hours} 小时后重置`;
