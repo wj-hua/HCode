@@ -1,6 +1,6 @@
-// 文件面板的按需读取与生命周期。迟到的响应不覆盖新文件，本机图片 URL 随面板释放。
+// 文件面板的按需读取与生命周期。迟到的响应不覆盖新文件，本机图片和 PDF 地址随面板释放。
 import { useEffect, useState } from "react";
-import { FILE_VIEWER_MAX_TEXT_BYTES } from "@/lib/codeViewer.js";
+import { FILE_VIEWER_MAX_TEXT_BYTES, isPdfPreviewPath } from "@/lib/codeViewer.js";
 import { hcode, remoteBridge } from "../bridge";
 import { errorMessage } from "../store/appStore";
 
@@ -9,6 +9,7 @@ type FileResult =
   | { kind: "text"; content: string }
   | { kind: "image"; url: string }
   | { kind: "html" }
+  | { kind: "pdf"; url: string }
   | { kind: "remoteImage"; url: string }
   | { kind: "paged"; page: import("@hcode/shared/remoteControl").RemoteTextPage }
   | { kind: "missing"; candidates: string[] }
@@ -22,6 +23,10 @@ export function useFilePreviewResult(path: string | undefined, workspacePath: st
     if (!path) { setResult(null); return; }
     let active = true;
     let imageUrl: string | null = null;
+    let pdfUrl: string | undefined;
+    const releasePdf = (url: string) => {
+      void hcode.invoke("fs:releasePdfPreview", url).catch(error => console.error("释放 PDF 预览失败", error));
+    };
     setResult(null);
     const load = async (): Promise<FileResult> => {
       // 关联工作树的 HTML 仅通过正文对应的页面授权读取，不申请通用文件权限。
@@ -34,6 +39,13 @@ export function useFilePreviewResult(path: string | undefined, workspacePath: st
       }
       if (info.isDirectory) return { kind: "notice", notice: "这是一个文件夹，请在 Finder 中查看。" };
       if (showsHtmlPage) return { kind: "html" };
+      if (isPdfPreviewPath(path)) {
+        if (remoteBridge) return { kind: "notice", notice: "请在电脑端 HCode 中预览 PDF。" };
+        pdfUrl = await hcode.invoke("fs:createPdfPreview", path);
+        // 用户可能已切换文件，此时清理函数早于地址创建完成。
+        if (!active) releasePdf(pdfUrl);
+        return { kind: "pdf", url: pdfUrl };
+      }
       if (imageType) {
         if (info.size > MAX_IMAGE_BYTES) return { kind: "notice", notice: "图片超过 10 MiB 文件预览上限。" };
         if (remoteBridge) return { kind: "remoteImage", url: await remoteBridge.imageUrl(path) };
@@ -61,6 +73,7 @@ export function useFilePreviewResult(path: string | undefined, workspacePath: st
     return () => {
       active = false;
       if (imageUrl) URL.revokeObjectURL(imageUrl);
+      if (pdfUrl) releasePdf(pdfUrl);
     };
   }, [path, imageType, revision, showsHtmlPage, canToggleHtml, workspacePath, relative]);
 

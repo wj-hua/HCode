@@ -170,6 +170,8 @@ export interface InvokeMap {
   "fs:readText": [[path: string, maxBytes?: number], string | null];
   "fs:createHtmlPreview": [[path: string, workspacePath?: string, proof?: import("./htmlPreview.js").HtmlPreviewProof], import("./htmlPreview.js").HtmlPreviewLease];
   "fs:releaseHtmlPreview": [[id: string], void];
+  "fs:createPdfPreview": [[path: string], string];
+  "fs:releasePdfPreview": [[url: string], void];
   "fs:stat": [[path: string], { exists: boolean; isDirectory: boolean; size: number } | null];
   "fs:listProjectFiles": [[cwd: string, query: string], string[]];
   "fs:stageAttachment": [[file: { name: string; data: string }], string];
@@ -322,6 +324,8 @@ export const INVOKE_CHANNELS: readonly InvokeChannel[] = [
   "fs:readText",
   "fs:createHtmlPreview",
   "fs:releaseHtmlPreview",
+  "fs:createPdfPreview",
+  "fs:releasePdfPreview",
   "fs:stat",
   "fs:listProjectFiles",
   "fs:stageAttachment",

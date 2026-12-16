@@ -38,6 +38,7 @@ import { ExtensionsService } from "./extensions.js";
 import { searchSessions } from "./sessionSearch.js";
 import { installApplicationMenu } from "./menu.js";
 import { readTextFile } from "./readTextFile.js";
+import { PdfPreviewService } from "./pdfPreview.js";
 import { HtmlPreviewService } from "./htmlPreview.js";
 import { HTML_PREVIEW_SCHEME } from "../shared/htmlPreview.js";
 import { SessionExecutionService } from "./sessions/sessionExecutionService.js";
@@ -500,7 +501,10 @@ async function bootstrap() {
   const htmlPreview = new HtmlPreviewService();
   handle("fs:createHtmlPreview", (path, workspacePath) => htmlPreview.create(path, workspacePath));
   handle("fs:releaseHtmlPreview", id => htmlPreview.release(id));
-  protocol.handle(HTML_PREVIEW_SCHEME, request => htmlPreview.respond(request));
+  const pdfPreview = new PdfPreviewService();
+  handle("fs:createPdfPreview", path => pdfPreview.create(path));
+  handle("fs:releasePdfPreview", url => pdfPreview.release(url));
+  protocol.handle(HTML_PREVIEW_SCHEME, request => pdfPreview.respond(request) ?? htmlPreview.respond(request));
   handle("fs:stat", async (path) => {
     try {
       const info = await stat(path);

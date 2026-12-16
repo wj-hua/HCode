@@ -41,3 +41,8 @@ describe("远程项目和分支", () => {
     expect(checkRemoteInvoke(context, "fs:readText", ["/other/secret"])).toBe(false);
   });
 });
+
+it("远程端不能创建或撤销本机 PDF 地址", () => {
+  expect(checkRemoteInvoke(context, "fs:createPdfPreview", ["/project/report.pdf"])).toBe(false);
+  expect(checkRemoteInvoke(context, "fs:releasePdfPreview", ["hcode-preview://id/report.pdf"])).toBe(false);
+});

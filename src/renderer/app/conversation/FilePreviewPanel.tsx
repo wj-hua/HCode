@@ -131,6 +131,11 @@ export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource
     if (result?.kind === "remoteImage") return <div className="space-y-3 p-4">
       <MarkdownImage src={result.url} alt={source.title} />
     </div>;
+    if (result?.kind === "pdf") {
+      // 侧栏默认收起缩略图，保留原生阅读器的翻页和缩放工具。
+      return <iframe title={`${source.title} PDF 预览`} src={`${result.url}#navpanes=0`}
+        referrerPolicy="no-referrer" className="block h-full w-full border-0" />;
+    }
     if (result?.kind === "image") {
       return <ImagePreviewContent title={source.title} imageSource={result.url} sourcePath={path} />;
     }
