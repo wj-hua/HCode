@@ -21,7 +21,7 @@ beforeEach(() => {
 afterEach(() => { dispose(); vi.unstubAllGlobals(); });
 it('模型真实调用的首个事件自动打开面板，用户输入不参与匹配；后续进度不重开已关闭面板', () => {
   listeners.get('agentInvocation:updated')!(call);
-  expect(useUiStore.getState().sidePanel).toEqual({ type: 'collaboration', viewId, intent: 'records' });
+  expect(useUiStore.getState().sidePanel).toEqual({ type: 'collaboration', viewId, intent: 'records', invocationId: 'call' });
   useUiStore.getState().setSidePanel(null);
   listeners.get('agentInvocation:updated')!({ ...call, seq: 2, status: 'succeeded', output: '实际结果' });
   expect(useUiStore.getState().sidePanel).toBeNull();

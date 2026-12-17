@@ -27,7 +27,7 @@ export function subscribeAgentInvocations() {
       useAgentInvocationStore.getState().accept(call);
       const state = useAppStore.getState();
       const current = state.activeViewId ? state.conversations[state.activeViewId] : undefined;
-      if (first && call.status === 'running' && current && invocationBelongsToSource(call, current)) useUiStore.getState().setSidePanel({ type: 'collaboration', viewId: current.viewId, intent: 'records' });
+      if (first && call.status === 'running' && current && invocationBelongsToSource(call, current)) useUiStore.getState().setSidePanel({ type: 'collaboration', viewId: current.viewId, intent: 'records', invocationId: call.id });
     });
     const rows = hcode.on('chat:rows', event => {
       const state = useAgentInvocationStore.getState();

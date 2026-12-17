@@ -45,10 +45,28 @@
   border-left: 0;
 }
 .file-preview-layout[data-mobile-overlay] > .file-preview-side-panel > .collaboration-resize-handle { display: none; }
-.collaboration-side-panel { width: min(var(--collaboration-preferred-width, 30rem), 85%); }
+.collaboration-side-panel {
+  width: min(var(--collaboration-preferred-width, 30rem), 85%);
+  container: collaboration-panel / inline-size;
+}
 @container collaboration-workspace (min-width: 52rem) {
   .collaboration-content { margin-right: var(--collaboration-panel-width); }
   .collaboration-side-panel { width: var(--collaboration-panel-width); }
+}
+/* 协作面板拖宽后自动切为左列表 + 右详情双栏，避免窄屏强行双栏挤压正文。 */
+@container collaboration-panel (min-width: 45rem) {
+  .invocation-master-detail:not([data-list-collapsed="true"]) {
+    flex-direction: row;
+  }
+  .invocation-master-detail:not([data-list-collapsed="true"]) > .invocation-list-pane {
+    width: 17.5rem;
+    height: 100% !important;
+    max-height: none;
+    border-right: 1px solid var(--color-border);
+  }
+  .invocation-master-detail:not([data-list-collapsed="true"]) > .invocation-split-divider {
+    display: none;
+  }
 }
 /* 系统减少动态效果时保留状态与颜色反馈，收起位移、循环动画和自动平滑滚动。 */
 @media (prefers-reduced-motion: reduce) {

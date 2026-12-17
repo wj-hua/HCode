@@ -7,6 +7,8 @@ import { usePresentationStore } from "../collaboration/presentationStore";
 import { ExpertConversationResult } from "../collaboration/ExpertConversationResult";
 import { presentationContent } from "@hcode/shared/collaborationPresentation";
 import { CollaborationProgress } from "../collaboration/CollaborationProgress";
+import { InvocationLinkChip } from "../collaboration/InvocationLinkChip";
+import { isHcodeAgentInvocationTool } from "../collaboration/invocationThreads";
 import { AlertCircleIcon, BrainIcon, ChevronRightIcon, CopyIcon, FilePenIcon, GitBranchIcon, PencilIcon, RotateCcwIcon, SearchIcon, TerminalIcon, Undo2Icon } from "lucide-react";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
@@ -114,7 +116,7 @@ export function Timeline({
     <div className="flex flex-col gap-6">
       {turns.map((turn, index) => {
         const owned = presentation ? presentationTaskForTurn(entries, presentation, turn.turnId) : undefined;
-        const content = <TurnView composerViewId={canResend && !owned ? presentation?.viewId : undefined} key={turn.turnId} turn={turn} unit={units.get(turn.turnId)} workspacePath={workspacePath} permissions={permissions} isLast={index === turns.length - 1} running={running} canFork={owned ? false : canFork} canResend={owned ? false : canResend} lastUserRowId={lastUserRowId} highlightedRowId={highlightedRowId} warnCompactionContextLoss={warnCompactionContextLoss} />;
+        const content = <TurnView composerViewId={canResend && !owned ? presentation?.viewId : undefined} presentation={presentation} key={turn.turnId} turn={turn} unit={units.get(turn.turnId)} workspacePath={workspacePath} permissions={permissions} isLast={index === turns.length - 1} running={running} canFork={owned ? false : canFork} canResend={owned ? false : canResend} lastUserRowId={lastUserRowId} highlightedRowId={highlightedRowId} warnCompactionContextLoss={warnCompactionContextLoss} />;
         if (!owned || Object.keys(permissions).length) return content;
         const highlighted = turn.rows.some(row => row.rowId === highlightedRowId);
         const isSource = presentation && presentationBelongsToSource(owned.entry, presentation);
@@ -134,6 +136,7 @@ export function Timeline({
 
 function TurnView({
   composerViewId,
+  presentation,
   turn,
   unit,
   workspacePath,
@@ -147,6 +150,7 @@ function TurnView({
   warnCompactionContextLoss,
 }: {
   composerViewId?: string;
+  presentation?: PresentationConversation & { viewId: string };
   turn: Turn;
   unit?: ConversationTurnRenderUnit;
   workspacePath: string;
@@ -173,7 +177,7 @@ function TurnView({
     <div key={row.rowId} data-search-row-id={row.rowId} className={row.rowId === highlightedRowId ? "rounded-lg ring-2 ring-primary/50" : undefined}>
       {row.kind === "assistantText" && row.generatedImage ? (
         <GeneratedImage row={row} turnRows={turn.rows} composerViewId={composerViewId} />
-      ) : <RowView row={row} workspacePath={workspacePath} permissions={permissions} canFork={canFork} canResend={canResend} isLastUser={row.rowId === lastUserRowId} isActiveReasoning={row.rowId === activeReasoningRowId} />}
+      ) : <RowView row={row} presentation={presentation} workspacePath={workspacePath} permissions={permissions} canFork={canFork} canResend={canResend} isLastUser={row.rowId === lastUserRowId} isActiveReasoning={row.rowId === activeReasoningRowId} />}
     </div>
   );
   const work: WorkContext = {
@@ -368,6 +372,7 @@ function SummaryGroup({ rows, work }: { rows: readonly AssistantWorkRow[]; work:
 
 const RowView = memo(function RowView({
   row,
+  presentation,
   workspacePath,
   permissions,
   canFork,
@@ -376,6 +381,7 @@ const RowView = memo(function RowView({
   isActiveReasoning,
 }: {
   row: ConversationRow;
+  presentation?: PresentationConversation & { viewId: string };
   workspacePath: string;
   permissions: Readonly<Record<string, PermissionRequestEvent>>;
   canFork: boolean;
@@ -396,7 +402,7 @@ const RowView = memo(function RowView({
       if (row.status === "pendingApproval" && request) {
         return <PermissionCard request={request} workspacePath={workspacePath} />;
       }
-      return <ToolRow row={row} workspacePath={workspacePath} />;
+      return <ToolRow row={row} presentation={presentation} workspacePath={workspacePath} />;
     }
     case "timelineMarker":
       return row.marker.type === "compact" ? (
@@ -545,22 +551,26 @@ function ReasoningView({ row, isActive }: { row: ReasoningRow; isActive: boolean
   );
 }
 
-const ToolRow = memo(function ToolRow({ row, workspacePath }: { row: ToolCallRow; workspacePath: string }) {
+const ToolRow = memo(function ToolRow({ row, presentation, workspacePath }: { row: ToolCallRow; presentation?: PresentationConversation & { viewId: string }; workspacePath: string }) {
   const preview = useFilePreview();
   const theme = useUiStore((state) => state.theme);
   const codePreviewSettings = useUiStore((state) => state.codePreviewSettings);
   const detail = useRemoteToolDetails(row);
   const node = useMemo(() => toolCallRowToLegacyNode(detail.row), [detail.row]);
+  const showInvocationLink = Boolean(presentation && isHcodeAgentInvocationTool(row.toolName));
   return (
-    <ToolDetailsContext.Provider value={detail.details}><ToolCallBlock
-      toolCallNode={node}
-      workspacePath={workspacePath}
-      theme={theme}
-      codePreviewSettings={codePreviewSettings}
-      showTodoToolCalls
-      onOpenBrowserUrl={openExternal}
-      onOpenFileLink={preview?.onOpenFileLink}
-      onOpenCodeViewer={preview?.onOpenCodeViewer}
-    /></ToolDetailsContext.Provider>
+    <div>
+      <ToolDetailsContext.Provider value={detail.details}><ToolCallBlock
+        toolCallNode={node}
+        workspacePath={workspacePath}
+        theme={theme}
+        codePreviewSettings={codePreviewSettings}
+        showTodoToolCalls
+        onOpenBrowserUrl={openExternal}
+        onOpenFileLink={preview?.onOpenFileLink}
+        onOpenCodeViewer={preview?.onOpenCodeViewer}
+      /></ToolDetailsContext.Provider>
+      {showInvocationLink && presentation ? <InvocationLinkChip row={row} presentation={presentation} /> : null}
+    </div>
   );
 });
