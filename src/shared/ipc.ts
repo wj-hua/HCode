@@ -211,6 +211,12 @@ export interface InvokeMap {
   "remote:notificationToken": [[], string];
   /** 重新生成订阅令牌，已有订阅立即断开。 */
   "remote:regenerateNotificationToken": [[], string];
+  /** GTools 云中继：发起配对，返回 6 位配对码与二维码。 */
+  "remote:cloudStartPairing": [[], import("./remoteControl.js").CloudPairingState];
+  /** GTools 云中继：取消当前配对流程。 */
+  "remote:cloudCancelPairing": [[], void];
+  /** GTools 云中继：解绑当前电脑并清理本地隧道凭据。 */
+  "remote:cloudUnbind": [[], void];
   "weixin:status": [[], import("./remoteControl.js").WeixinNotifyStatus];
   /** 开始扫码登录；二维码经 weixin:status 事件更新。 */
   "weixin:login": [[], void];
@@ -352,6 +358,9 @@ export const INVOKE_CHANNELS: readonly InvokeChannel[] = [
   "remote:regenerateToken",
   "remote:notificationToken",
   "remote:regenerateNotificationToken",
+  "remote:cloudStartPairing",
+  "remote:cloudCancelPairing",
+  "remote:cloudUnbind",
   "weixin:status",
   "weixin:login",
   "weixin:logout",

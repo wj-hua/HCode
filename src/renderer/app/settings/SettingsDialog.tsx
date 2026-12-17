@@ -1126,6 +1126,25 @@ function RemoteTab() {
   const updateSettings = useAppStore((state) => state.updateSettings);
   const status = useRemoteStatus();
   const [port, setPort] = useState(String(settings.localPort || ""));
+  const [pairingBusy, setPairingBusy] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const mode = settings.mode === "cloud" ? "cloud" : "ssh";
+  const cloud = status?.cloud;
+  const pairing = cloud?.pairing;
+  const qrUrl = pairing?.status === "pending" ? pairing.qrUrl : undefined;
+
+  useEffect(() => {
+    if (!qrUrl) {
+      setQrDataUrl(null);
+      return;
+    }
+    let alive = true;
+    void QRCode.toDataURL(qrUrl, { margin: 1, width: 180 })
+      .then((url) => { if (alive) setQrDataUrl(url); })
+      .catch(() => { if (alive) setQrDataUrl(null); });
+    return () => { alive = false; };
+  }, [qrUrl]);
+
   const savePort = () => {
     const value = port.trim() ? Number(port) : 0;
     if (!Number.isInteger(value) || value < 0 || value > 65535) {
@@ -1133,6 +1152,23 @@ function RemoteTab() {
       return;
     }
     if (value !== settings.localPort) void updateSettings({ remoteControl: { localPort: value } });
+  };
+
+  const startPairing = async () => {
+    setPairingBusy(true);
+    try {
+      await hcode.invoke("remote:cloudStartPairing");
+    } finally {
+      setPairingBusy(false);
+    }
+  };
+
+  const cancelPairing = () => {
+    void hcode.invoke("remote:cloudCancelPairing");
+  };
+
+  const unbindCloud = () => {
+    void hcode.invoke("remote:cloudUnbind");
   };
 
   return (
@@ -1144,6 +1180,30 @@ function RemoteTab() {
           checked={settings.enabled}
           onChange={(enabled) => void updateSettings({ remoteControl: { enabled } })}
         />
+        <SettingRow label="连接方式" hint="GTools 云中继支持扫码免配置绑定多台电脑；原有自建服务器继续使用 SSH 反向隧道">
+          <div className="inline-flex rounded-lg border border-border bg-surface/60 p-0.5 text-ui-xs">
+            <button
+              type="button"
+              onClick={() => void updateSettings({ remoteControl: { mode: "cloud" } })}
+              className={cn(
+                "rounded-md px-2.5 py-1 transition-colors",
+                mode === "cloud" ? "bg-background font-medium text-foreground shadow-2xs" : "text-foreground-subtle hover:text-foreground",
+              )}
+            >
+              GTools 云中继
+            </button>
+            <button
+              type="button"
+              onClick={() => void updateSettings({ remoteControl: { mode: "ssh" } })}
+              className={cn(
+                "rounded-md px-2.5 py-1 transition-colors",
+                mode === "ssh" ? "bg-background font-medium text-foreground shadow-2xs" : "text-foreground-subtle hover:text-foreground",
+              )}
+            >
+              SSH 反向隧道
+            </button>
+          </div>
+        </SettingRow>
         <SettingRow
           label="状态"
           hint={status?.error ?? (status?.state === "listening" ? `本机地址 http://127.0.0.1:${status.port}/ · 在线 ${status.clients} 个连接` : undefined)}
@@ -1163,34 +1223,133 @@ function RemoteTab() {
         </SettingRow>
       </CardGroup>
 
-      <CardGroup title="SSH 反向隧道" subtitle="本机主动连到服务器，把服务器上的监听地址转发到本地服务。服务器地址、用户和私钥写在 ~/.ssh/config 中">
-        <SettingRow label="SSH 主机别名" hint="~/.ssh/config 中的 Host 名称；两项都留空则只在本机监听">
-          <CommitInput value={settings.sshHost} placeholder="Host 别名" className="w-48" onCommit={(sshHost) => void updateSettings({ remoteControl: { sshHost } })} />
-        </SettingRow>
-        <SettingRow label="服务器监听地址" hint="服务器上反向转发的 地址:端口，需与服务器 nginx 配置一致">
-          <CommitInput value={settings.remoteBind} placeholder="地址:端口" className="w-48" onCommit={(remoteBind) => void updateSettings({ remoteControl: { remoteBind } })} />
-        </SettingRow>
-        <SettingRow label="隧道状态" hint={status?.tunnel.error ?? (status?.tunnel.state === "connected" ? "合盖或休眠会断开，接电源并保持唤醒可持续使用" : undefined)}>
-          <span className="text-ui-sm text-foreground-subtle">{status ? TUNNEL_STATE_LABEL[status.tunnel.state] : "…"}</span>
-        </SettingRow>
-      </CardGroup>
+      {mode === "cloud" ? (
+        <CardGroup
+          title="GTools 云中继"
+          subtitle="无需配置 SSH 密钥与端口：在 GTools 手机端扫码或输入 6 位配对码即可绑定（每个 GTools 账号最多绑定 3 台电脑）"
+        >
+          <SettingRow label="中继地址" hint="默认使用 GTools 官方云中继，可按需修改">
+            <CommitInput
+              value={settings.cloudGatewayUrl ?? "https://hcode.codelink.ltd"}
+              placeholder="https://hcode.codelink.ltd"
+              className="w-56"
+              onCommit={(cloudGatewayUrl) => void updateSettings({ remoteControl: { cloudGatewayUrl } })}
+            />
+          </SettingRow>
+
+          {cloud?.bound ? (
+            <>
+              <SettingRow label="已绑定设备" hint={`节点 ID：${cloud.nodeId ?? settings.cloudNodeId}`}>
+                <div className="flex items-center gap-2">
+                  <span className="text-ui-sm font-medium text-foreground">{cloud.nodeName ?? (settings.cloudNodeName || "My Mac")}</span>
+                  <button
+                    type="button"
+                    onClick={unbindCloud}
+                    className="rounded-md border border-border px-2.5 py-1 text-ui-xs text-destructive hover:bg-destructive/10 transition-colors"
+                  >
+                    解除绑定
+                  </button>
+                </div>
+              </SettingRow>
+              <SettingRow
+                label="中继状态"
+                hint={status?.tunnel.error ?? (status?.tunnel.state === "connected" ? "合盖或休眠会断开，接电源并保持唤醒可持续使用" : undefined)}
+              >
+                <span className="text-ui-sm text-foreground-subtle">{status ? TUNNEL_STATE_LABEL[status.tunnel.state] : "…"}</span>
+              </SettingRow>
+              <ToggleRow
+                label="推送任务通知到 GTools"
+                hint="任务完成、出错或等待审批时，经云中继转发到绑定该电脑的 GTools 账号"
+                checked={settings.cloudNotifications ?? true}
+                onChange={(cloudNotifications) => void updateSettings({ remoteControl: { cloudNotifications } })}
+              />
+            </>
+          ) : (
+            <div className="flex flex-col gap-3 px-4 py-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-col">
+                  <span className="text-ui-sm font-medium text-foreground">绑定到 GTools 账号</span>
+                  <span className="text-ui-xs text-foreground-subtle">
+                    {pairing?.status === "pending"
+                      ? "请在 5 分钟内打开 GTools 手机端「HCode 远程 → 添加电脑」扫码或输入配对码"
+                      : pairing?.error ?? "未绑定。扫码绑定会自动同步本机访问口令到你的账号"}
+                  </span>
+                </div>
+                {pairing?.status === "pending" ? (
+                  <button
+                    type="button"
+                    onClick={cancelPairing}
+                    className="rounded-md border border-border px-3 py-1.5 text-ui-xs text-foreground-subtle hover:text-foreground transition-colors"
+                  >
+                    取消配对
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={pairingBusy}
+                    onClick={() => void startPairing()}
+                    className="rounded-md bg-primary px-3 py-1.5 text-ui-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50 transition-opacity"
+                  >
+                    {pairingBusy ? "生成中…" : "生成配对码"}
+                  </button>
+                )}
+              </div>
+
+              {pairing?.status === "pending" && pairing.code && (
+                <div className="flex flex-wrap items-center gap-5 rounded-xl border border-border/80 bg-surface/40 p-4">
+                  {qrDataUrl && (
+                    <img
+                      src={qrDataUrl}
+                      alt="GTools 绑定二维码"
+                      className="size-36 rounded-lg border border-border bg-white p-1.5"
+                    />
+                  )}
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-ui-xs text-foreground-subtle">6 位配对码</span>
+                    <span className="font-mono text-2xl font-semibold tracking-[0.25em] text-foreground select-all">
+                      {pairing.code}
+                    </span>
+                    <span className="text-ui-xs text-foreground-subtle">
+                      手机扫码免输口令；手动输入配对码时可在手机端再粘贴下方访问口令
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </CardGroup>
+      ) : (
+        <CardGroup title="SSH 反向隧道" subtitle="本机主动连到服务器，把服务器上的监听地址转发到本地服务。服务器地址、用户和私钥写在 ~/.ssh/config 中">
+          <SettingRow label="SSH 主机别名" hint="~/.ssh/config 中的 Host 名称；两项都留空则只在本机监听">
+            <CommitInput value={settings.sshHost} placeholder="Host 别名" className="w-48" onCommit={(sshHost) => void updateSettings({ remoteControl: { sshHost } })} />
+          </SettingRow>
+          <SettingRow label="服务器监听地址" hint="服务器上反向转发的 地址:端口，需与服务器 nginx 配置一致">
+            <CommitInput value={settings.remoteBind} placeholder="地址:端口" className="w-48" onCommit={(remoteBind) => void updateSettings({ remoteControl: { remoteBind } })} />
+          </SettingRow>
+          <SettingRow label="隧道状态" hint={status?.tunnel.error ?? (status?.tunnel.state === "connected" ? "合盖或休眠会断开，接电源并保持唤醒可持续使用" : undefined)}>
+            <span className="text-ui-sm text-foreground-subtle">{status ? TUNNEL_STATE_LABEL[status.tunnel.state] : "…"}</span>
+          </SettingRow>
+        </CardGroup>
+      )}
 
       <CardGroup title="访问口令" subtitle="手机登录时输入；不要分享。重新生成后已登录的设备需要重新登录">
         <RemoteTokenRow label="口令" readChannel="remote:token" regenerateChannel="remote:regenerateToken" />
       </CardGroup>
 
-      <CardGroup title="通知订阅" subtitle="供你自己的服务器经隧道订阅任务完成、出错、等待审批的摘要，再推送到手机。摘要包含项目名和会话标题，不含完整对话、命令参数或错误详情；订阅令牌只能读事件，不能登录或操作">
-        <ToggleRow
-          label="允许订阅通知事件"
-          hint="接口 GET /api/notifications/stream，需随远程操控一起开启；关闭后立即断开订阅"
-          checked={settings.notificationFeed}
-          onChange={(notificationFeed) => void updateSettings({ remoteControl: { notificationFeed } })}
-        />
-        <SettingRow label="订阅状态">
-          <span className="text-ui-sm text-foreground-subtle">{status ? `在线 ${status.notificationSubscribers} 个订阅` : "…"}</span>
-        </SettingRow>
-        <RemoteTokenRow label="订阅令牌" readChannel="remote:notificationToken" regenerateChannel="remote:regenerateNotificationToken" />
-      </CardGroup>
+      {mode === "ssh" && (
+        <CardGroup title="通知订阅" subtitle="供你自己的服务器经隧道订阅任务完成、出错、等待审批的摘要，再推送到手机。摘要包含项目名和会话标题，不含完整对话、命令参数或错误详情；订阅令牌只能读事件，不能登录或操作">
+          <ToggleRow
+            label="允许订阅通知事件"
+            hint="接口 GET /api/notifications/stream，需随远程操控一起开启；关闭后立即断开订阅"
+            checked={settings.notificationFeed}
+            onChange={(notificationFeed) => void updateSettings({ remoteControl: { notificationFeed } })}
+          />
+          <SettingRow label="订阅状态">
+            <span className="text-ui-sm text-foreground-subtle">{status ? `在线 ${status.notificationSubscribers} 个订阅` : "…"}</span>
+          </SettingRow>
+          <RemoteTokenRow label="订阅令牌" readChannel="remote:notificationToken" regenerateChannel="remote:regenerateNotificationToken" />
+        </CardGroup>
+      )}
     </div>
   );
 }

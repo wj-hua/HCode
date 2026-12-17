@@ -2,7 +2,7 @@
 
 参照 ZCode Web 远控（`ZCode/docs/web-remote-control/`），让手机浏览器经云服务器访问本机正在运行的 HCode，查看会话、发送消息和处理审批。Agent 仍在本机执行，手机只是另一个界面。v1 以走通流程为主，不追求 ZCode 的分片 ACK、多版本部署、账号配对等能力。
 
-> 部署入口：[服务器部署与验收指南](HCode-远程操控-服务器部署与验收指南.md)。本方案描述架构；首次安装、参数准备、证书、排错和撤销按部署指南执行。服务器只部署中转入口，不运行 HCode、AI CLI 或项目任务。2026-10-29 按仓库版本 `0.19.32` 核对并更新能力范围；实际交付时仍需记录安装版本。
+> 部署入口：自建 VPS 使用 [服务器部署与验收指南](HCode-远程操控-服务器部署与验收指南.md)；配合 GTools App 使用时可在「设置 → 远程操控」直接切换为 **GTools 云中继**（见第 12 节），无需配置 SSH 隧道或 nginx。服务器只部署中转入口，不运行 HCode、AI CLI 或项目任务。
 
 > 本仓库开源。文档、代码、默认设置中不出现真实域名、服务器 IP、端口、SSH 用户名与私钥路径、访问口令。下文 `<域名>`、`<网关地址>`、`<端口>`、`<SSH 别名>` 均为占位，真实值只存在于本机设置与服务器配置中。
 
@@ -259,3 +259,12 @@ HCode 只负责提供事件摘要；推送到手机（APNs、IM 机器人等）�
 - **回复摘要**：`done` 事件可选 `summary`，取本轮最后一条 AI 回复（最后一个用户输入之后），去掉代码块、表格和 Markdown 标记后按句子截取开头，单行、最多 100 个 Unicode 码点；本轮没有回复时省略，不回退到上一轮。`error`、`approval` 不带回复内容。摘要属于对话正文，订阅方应按自己的安全要求决定是否推送。
 - **直达会话**：`projectPath` 是项目绝对路径，也是 HCode 的项目唯一键。远程网页支持 `/?agent=<agent>&session=<sessionId>&project=<projectPath>`：初始化时按 CLI 与会话 ID 在该项目会话列表里定位并打开，随后从地址栏移除这些参数；会话不存在或项目不在远程范围内时提示并停在默认页面。项目是否允许访问仍由主进程远程 policy 校验。
 - **判断位置**：在主进程中根据 `chat:state` 的状态变化和 `permission:requested` 判断，不依赖窗口是否打开。排队连续发送的消息每结束一轮都会产生一次 `done`；委派、协作子会话的状态变化也会被计入。
+
+## 12. GTools 云中继模式（`mode: "cloud"`）
+
+除上述自建 VPS 的 `SSH 反向隧道` 模式（`mode: "ssh"`，默认保持 100% 兼容）外，HCode 新增了 **GTools 云中继** 连接方式，面向多用户和单用户多台电脑（如 MacBook + Mac mini）场景：
+
+- **零 SSH 运维配对**：在「设置 → 远程操控」切到「GTools 云中继」，点击「生成配对码」向中继网关申请 5 分钟有效的 6 位配对码，并在本地生成二维码 `gtools://hcode/pair?code=...&token=...&name=...`（本机访问口令仅写入本地二维码供手机扫码托管，不上传配对接口）。
+- **WSS 多路复用隧道**：认领成功后，HCode 取得一次性 `node_token` 并通过 Electron `safeStorage` 加密存盘（`remote-cloud-node-token`，不进入 `settings.json`），使用内置 WebSocket 经首帧 `auth` 鉴权建立反向长连接；网关把 `/n/<node_id>/*` 的 HTTP / SSE 请求以 `[4B stream_id][payload]` 二进制帧流式转发到本机 `127.0.0.1:<localPort>`，并注入 `X-Forwarded-Prefix: /n/<node_id>` 实现同域名多机 Cookie 隔离。
+- **内置通知上报**：云中继模式下开启「推送任务通知到 GTools」（`cloudNotifications`）后，主进程直接通过同一条 WSS 控制信道发送 `NotificationFeedEvent`，由 GTools 云中继网关按节点归属路由到对应用户，无需另配独立 `hcode-notifier` 进程或复制订阅令牌。
+- **解绑与隔离**：手机端或电脑端解除绑定后，网关立即以关闭码 `4003` 断开连接并作废节点凭据，HCode 清理本地云中继凭据并停止重连。原有自建 VPS 的 SSH 隧道配置与代码完全不受影响。

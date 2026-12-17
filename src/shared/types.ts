@@ -490,17 +490,30 @@ export interface Settings {
   remoteControl: RemoteControlSettings;
 }
 
-/** 远程操控：服务器地址、私钥都在用户自己的 ~/.ssh/config 中，这里只记别名。 */
+/** 远程操控连接方式：ssh 为自建服务器反向隧道（默认保留兼容）；cloud 为 GTools 云中继。 */
+export type RemoteControlMode = "ssh" | "cloud";
+
+/** 远程操控：SSH 模式只记 ~/.ssh/config 别名；云中继模式只保存非敏感节点元数据，隧道凭据另存于钥匙串。 */
 export interface RemoteControlSettings {
   enabled: boolean;
-  /** ~/.ssh/config 中的 Host 别名。 */
+  /** 连接方式，缺省时兼容为 ssh。 */
+  mode?: RemoteControlMode;
+  /** ~/.ssh/config 中的 Host 别名（仅 ssh 模式）。 */
   sshHost: string;
-  /** 服务器侧反向转发的监听地址，形如 host:port。 */
+  /** 服务器侧反向转发的监听地址，形如 host:port（仅 ssh 模式）。 */
   remoteBind: string;
   /** 本地服务端口；0 = 启动时随机分配。 */
   localPort: number;
   /** 通知事件流：对接方服务器用独立订阅令牌读取任务完成、出错、等待审批的摘要。默认关闭。 */
   notificationFeed: boolean;
+  /** GTools 云中继网关地址（仅 cloud 模式）。 */
+  cloudGatewayUrl?: string;
+  /** 已绑定的云中继节点 ID（仅 cloud 模式）。 */
+  cloudNodeId?: string;
+  /** 已绑定的云中继节点名称（仅 cloud 模式）。 */
+  cloudNodeName?: string;
+  /** 云中继模式下是否把任务通知摘要推给 GTools 推送服务。 */
+  cloudNotifications?: boolean;
 }
 
 /** 按 CLI 分组的设置项。 */
@@ -536,7 +549,18 @@ export const DEFAULT_SETTINGS: Settings = {
   customSounds: { start: "", done: "", error: "", approval: "" },
   weixinNotify: false,
   background: { path: "", blur: 20, mask: 60 },
-  remoteControl: { enabled: false, sshHost: "", remoteBind: "", localPort: 0, notificationFeed: false },
+  remoteControl: {
+    enabled: false,
+    mode: "ssh",
+    sshHost: "",
+    remoteBind: "",
+    localPort: 0,
+    notificationFeed: false,
+    cloudGatewayUrl: "https://hcode.codelink.ltd",
+    cloudNodeId: "",
+    cloudNodeName: "",
+    cloudNotifications: true,
+  },
 };
 
 /** 悬浮窗中的一行：一个运行中的会话（对比组合并为一行）。 */
