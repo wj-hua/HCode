@@ -24,6 +24,22 @@ export interface TunnelStatus {
   error?: string;
 }
 
+export interface CloudPairingState {
+  status: "idle" | "pending" | "claimed" | "expired" | "error";
+  code?: string;
+  /** 二维码载荷（仅在本地生成，含配对码与本机访问口令，不上传口令到配对接口）。 */
+  qrUrl?: string;
+  expiresAt?: number;
+  error?: string;
+}
+
+export interface CloudRelayStatus {
+  bound: boolean;
+  nodeId?: string;
+  nodeName?: string;
+  pairing?: CloudPairingState;
+}
+
 export interface RemoteControlStatus {
   state: RemoteControlState;
   /** 本地服务实际监听的端口；未监听时省略。 */
@@ -34,6 +50,7 @@ export interface RemoteControlStatus {
   notificationSubscribers: number;
   error?: string;
   tunnel: TunnelStatus;
+  cloud?: CloudRelayStatus;
 }
 
 /**

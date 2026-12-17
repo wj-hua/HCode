@@ -53,6 +53,7 @@ import { TerminalService } from "./terminalService.js";
 import { RemoteControlService } from "./remoteControl/remoteControlService.js";
 import { remoteImageThumbnail } from "./remoteControl/imageThumbnail.js";
 import { RemoteTokenStore } from "./remoteControl/tokenStore.js";
+import { SafeStorageCloudCredentialStore } from "./remoteControl/cloudCredentialStore.js";
 import { RemoteSessionStore } from "./remoteControl/sessionStore.js";
 import { WeixinNotifier } from "./weixin/weixinNotifier.js";
 import { browseProjectDirectories, prepareProjectDirectory } from "./remoteControl/projectDirectory.js";
@@ -611,10 +612,23 @@ async function bootstrap() {
 
   const remoteTokens = new RemoteTokenStore(app.getPath("userData"));
   const remoteNotificationTokens = new RemoteTokenStore(app.getPath("userData"), "remote-notification-token");
+  const cloudCredentials = new SafeStorageCloudCredentialStore(app.getPath("userData"));
   remote = new RemoteControlService({
     config: () => store.settings.remoteControl,
     tokens: remoteTokens,
     notificationTokens: remoteNotificationTokens,
+    cloudCredentials,
+    appVersion: app.getVersion(),
+    onCloudBound: ({ nodeId, nodeName }) => {
+      store.updateSettings({
+        remoteControl: { enabled: true, mode: "cloud", cloudNodeId: nodeId, cloudNodeName: nodeName },
+      });
+    },
+    onCloudUnbound: () => {
+      store.updateSettings({
+        remoteControl: { cloudNodeId: "", cloudNodeName: "" },
+      });
+    },
     sessions: new RemoteSessionStore(app.getPath("userData")),
     policy: {
       projectPaths: () => [...store.projects.manual, conversationWorkspace.path],
@@ -640,6 +654,9 @@ async function bootstrap() {
   handle("remote:regenerateToken", () => remote!.regenerateToken());
   handle("remote:notificationToken", () => remoteNotificationTokens.get());
   handle("remote:regenerateNotificationToken", () => remote!.regenerateNotificationToken());
+  handle("remote:cloudStartPairing", () => remote!.startCloudPairing());
+  handle("remote:cloudCancelPairing", () => remote!.cancelCloudPairing());
+  handle("remote:cloudUnbind", () => remote!.unbindCloud());
 
   const floating = new FloatingIndicator({
     enabled: () => store.settings.floatingIndicator,

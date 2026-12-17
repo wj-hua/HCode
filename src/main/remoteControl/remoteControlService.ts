@@ -6,9 +6,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize, sep } from "node:path";
 import type { EventChannel, EventMap, InvokeChannel } from "../../shared/ipc.js";
-import type { NotificationFeedEvent, RemoteControlStatus, RemoteSessionSnapshot } from "../../shared/remoteControl.js";
+import type { CloudPairingState, NotificationFeedEvent, RemoteControlStatus, RemoteSessionSnapshot } from "../../shared/remoteControl.js";
 import type { ChatStateEvent, ChatRowsEvent, ConversationRow, PermissionRequestEvent, RemoteControlSettings, SessionLoadResult, Settings } from "../../shared/types.js";
 import { REMOTE_MEDIA_PATH } from "../../shared/remoteControl.js";
+import type { CloudCredentialStore } from "./cloudCredentialStore.js";
+import { CloudPairingManager, CloudRelayTunnel, normalizeGatewayOrigin } from "./cloudTunnel.js";
 import { RemoteMedia, RemoteMediaNotFound, REMOTE_IMAGE_HEADERS, type RemoteImage, type RemoteMediaSource } from "./remoteMedia.js";
 import { remoteHistoryPage } from "./historyPage.js";
 import { RemoteEventClients } from "./eventClients.js";
@@ -73,6 +75,11 @@ export interface RemoteControlDeps {
   /** 通知事件的本机监听方；不论远程操控是否开启都会收到。 */
   onNotification?(event: NotificationFeedEvent): void;
   thumbnail?(image: RemoteImage): RemoteImage;
+  /** GTools 云中继可选依赖：不影响现有 SSH 隧道模式和既有单元测试。 */
+  cloudCredentials?: CloudCredentialStore;
+  appVersion?: string;
+  onCloudBound?(binding: { nodeId: string; nodeName: string }): void;
+  onCloudUnbound?(): void;
 }
 
 class HttpError extends Error {
@@ -86,6 +93,8 @@ export class RemoteControlService {
   private port = 0;
   private status: RemoteControlStatus = { state: "off", clients: 0, notificationSubscribers: 0, tunnel: { state: "off" } };
   private readonly tunnel: ReverseTunnel;
+  private readonly cloudTunnel: CloudRelayTunnel;
+  private readonly cloudPairing: CloudPairingManager;
   private seq = 0;
   private readonly clients = new RemoteEventClients(() => this.updateClients());
   private loginFailures: number[] = [];
@@ -111,8 +120,37 @@ export class RemoteControlService {
     });
     this.media = new RemoteMedia(source => this.mediaRows(source), () => deps.policy.projectPaths());
     this.tools = new RemoteToolDetails(source => this.mediaRows(source));
-    this.feed = new NotificationFeed(Date.now, deps.sessionTitle, deps.liveRows, deps.onNotification);
-    this.tunnel = new ReverseTunnel(deps.env, (tunnel) => this.setStatus({ tunnel }));
+    this.feed = new NotificationFeed(Date.now, deps.sessionTitle, deps.liveRows, (event) => {
+      deps.onNotification?.(event);
+      const current = deps.config();
+      if (current.enabled && current.mode === "cloud" && (current.cloudNotifications ?? true)) {
+        this.cloudTunnel.sendNotification(event);
+      }
+    });
+    this.tunnel = new ReverseTunnel(deps.env, (tunnel) => {
+      if (deps.config().mode !== "cloud") this.setStatus({ tunnel });
+    });
+    this.cloudTunnel = new CloudRelayTunnel(
+      (tunnel) => {
+        if (deps.config().mode === "cloud") this.setStatus({ tunnel });
+      },
+      () => {
+        this.deps.cloudCredentials?.clear();
+        this.deps.onCloudUnbound?.();
+        this.refreshCloudStatus();
+      },
+    );
+    this.cloudPairing = new CloudPairingManager(
+      () => this.refreshCloudStatus(),
+      (result) => {
+        this.deps.cloudCredentials?.save(result.nodeToken);
+        this.deps.onCloudBound?.({ nodeId: result.nodeId, nodeName: result.nodeName });
+        this.refreshCloudStatus();
+        void this.apply();
+      },
+      deps.appVersion ?? "",
+    );
+    this.status = { ...this.status, cloud: this.buildCloudStatus() };
   }
 
   getStatus(): RemoteControlStatus {
@@ -161,15 +199,53 @@ export class RemoteControlService {
   }
 
   dispose() {
+    this.cloudPairing.dispose();
     this.stop();
   }
 
   reconnect() {
-    this.tunnel.reconnect();
+    if (this.deps.config().mode === "cloud") this.cloudTunnel.reconnect();
+    else this.tunnel.reconnect();
+  }
+
+  async startCloudPairing(): Promise<CloudPairingState> {
+    const config = this.deps.config();
+    const accessToken = this.deps.tokens.get();
+    return this.cloudPairing.start(config.cloudGatewayUrl ?? "https://hcode.codelink.ltd", accessToken);
+  }
+
+  cancelCloudPairing(): void {
+    this.cloudPairing.cancel();
+  }
+
+  unbindCloud(): void {
+    this.cloudPairing.cancel();
+    this.cloudTunnel.stop();
+    this.deps.cloudCredentials?.clear();
+    this.deps.onCloudUnbound?.();
+    this.refreshCloudStatus();
+    void this.apply();
+  }
+
+  private buildCloudStatus() {
+    const config = this.deps.config();
+    const hasToken = Boolean(this.deps.cloudCredentials?.get());
+    const bound = Boolean(config.cloudNodeId && hasToken);
+    return {
+      bound,
+      nodeId: bound ? config.cloudNodeId : undefined,
+      nodeName: bound ? config.cloudNodeName || undefined : undefined,
+      pairing: this.cloudPairing.getState(),
+    };
+  }
+
+  private refreshCloudStatus() {
+    this.setStatus({ cloud: this.buildCloudStatus() });
   }
 
   private async applyNow() {
     const config = this.deps.config();
+    this.refreshCloudStatus();
     if (!config.enabled) {
       this.stop();
       this.deps.sessions.clear();
@@ -181,6 +257,33 @@ export class RemoteControlService {
     }
     if (!this.server || (config.localPort !== 0 && config.localPort !== this.port)) await this.listen(config);
     if (!this.server) return;
+
+    if (config.mode === "cloud") {
+      this.tunnel.stop();
+      const nodeToken = this.deps.cloudCredentials?.get();
+      if (!config.cloudNodeId || !nodeToken) {
+        this.cloudTunnel.stop();
+        this.setStatus({ tunnel: { state: "off" } });
+        return;
+      }
+      const origin = normalizeGatewayOrigin(config.cloudGatewayUrl ?? "https://hcode.codelink.ltd");
+      if (!origin) {
+        this.cloudTunnel.stop();
+        this.setStatus({ tunnel: { state: "error", error: "云中继服务器地址无效" } });
+        return;
+      }
+      this.cloudTunnel.start({
+        gatewayUrl: origin,
+        nodeId: config.cloudNodeId,
+        nodeToken,
+        localPort: this.port,
+        appVersion: this.deps.appVersion ?? "",
+      });
+      return;
+    }
+
+    // 原有 SSH 反向隧道模式保持 100% 原样。
+    this.cloudTunnel.stop();
     if (!config.sshHost && !config.remoteBind) {
       this.tunnel.stop();
       return;
@@ -229,6 +332,7 @@ export class RemoteControlService {
   private stop() {
     this.html.clear();
     this.tunnel.stop();
+    this.cloudTunnel.stop();
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
     this.disconnectClients();
