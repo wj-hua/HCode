@@ -1,0 +1,65 @@
+/* 参考 macOS 双倍像素截图，按逻辑尺寸布局，窄栏中随正文宽度缩小。 */
+.image-generation-progress {
+  --card-size: 168px;
+  --dot-spacing: 6px;
+  --progress-ink: #854627;
+  --badge-background: color-mix(in srgb, var(--color-foreground) 3%, var(--color-background));
+  position: relative;
+  width: min(100%, var(--card-size));
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--color-foreground) 7%, var(--color-background));
+}
+
+.dark .image-generation-progress {
+  --progress-ink: #eac1ad;
+  --badge-background: color-mix(in srgb, var(--color-foreground) 10%, var(--color-background));
+  background: color-mix(in srgb, var(--color-foreground) 16%, var(--color-background));
+}
+
+/* 点阵固定在卡片上，只移动背后的亮区，避免逐点更新和网格抖动。 */
+.image-generation-dots {
+  position: absolute;
+  inset: 3px;
+  mask: radial-gradient(circle, black 0.32px, transparent 0.82px) center / var(--dot-spacing) var(--dot-spacing);
+}
+
+.image-generation-dots::before {
+  content: "";
+  position: absolute;
+  inset: -50%;
+  background: radial-gradient(ellipse 28% 42%, currentColor 0%, transparent 100%);
+  opacity: 0.35;
+  transform: translate(-10%, 6%) rotate(28deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .image-generation-dots::before {
+    animation: image-generation-sweep 5.6s ease-in-out infinite;
+  }
+}
+
+@keyframes image-generation-sweep {
+  0%, 100% { transform: translate(-16%, 8%) rotate(28deg); }
+  25% { transform: translate(8%, 10%) rotate(54deg); }
+  50% { transform: translate(15%, -9%) rotate(26deg); }
+  75% { transform: translate(-6%, -12%) rotate(52deg); }
+}
+
+.image-generation-percent {
+  position: absolute;
+  right: 13px;
+  bottom: 13px;
+  min-width: 58px;
+  padding: 4px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--badge-background);
+  color: var(--progress-ink);
+  font-size: var(--text-ui-base);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  text-align: center;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 6%);
+}

@@ -162,7 +162,10 @@ function TurnView({
   const header = turn.header;
   const turnRunning = header?.state === "running" && isLast && running;
   const last = turn.rows.at(-1);
-  const showThinking = turnRunning && !(last?.kind === "toolCall" && last.status === "pendingApproval");
+  // 生图自带等待反馈，避免在同一轮底部重复显示通用工作动画。
+  const generatingImage = turnRunning && turn.rows.some(row =>
+    row.kind === "assistantText" && row.generatedImage && row.state === "streaming");
+  const showThinking = turnRunning && !generatingImage && !(last?.kind === "toolCall" && last.status === "pendingApproval");
   const activeReasoningRowId = turnRunning
     ? unit?.assistantWorkRows.findLast((row): row is ReasoningRow => row.kind === "reasoning" && (row.state === "streaming" || row.text.trim().length > 0))?.rowId
     : undefined;

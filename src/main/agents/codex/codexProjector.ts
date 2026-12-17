@@ -322,8 +322,11 @@ export class CodexRowProjector extends RowProjectorBase {
     if (previous && (previous.kind !== "assistantText" || previous.state === "complete")) return;
     const content = codexImage(item, started);
     if (content.generatedImage?.ref && typeof item.savedPath === "string") this.generatedPaths.add(item.savedPath);
+    // 恢复进行中的生图时，整轮时间可能包含此前耗时较长的工具调用。
+    const startedAt = typeof item.startedAtMs === "number" && Number.isSafeInteger(item.startedAtMs) && item.startedAtMs > 0
+      ? item.startedAtMs : at;
     const row: AssistantTextRow = {
-      ...(previous ?? this.base(at)), kind: "assistantText", assistantResponseId: item.id, ...content,
+      ...(previous ?? this.base(startedAt)), kind: "assistantText", assistantResponseId: item.id, ...content,
     };
     this.itemRows.set(item.id, row.rowId);
     this.put(row);

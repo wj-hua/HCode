@@ -1,6 +1,6 @@
 // Codex 生成图片作为正文展示。同轮原图共用预览器，修改和重试仅填入所属会话草稿。
 import type { AssistantTextRow, ConversationRow } from "@zcode/shared/zcode-protocol-v4";
-import { CopyIcon, DownloadIcon, FolderOpenIcon, ImageOffIcon, LoaderCircleIcon, PencilIcon } from "lucide-react";
+import { CopyIcon, DownloadIcon, FolderOpenIcon, ImageOffIcon, PencilIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { ImagePreviewDialog, useImageDownload } from "@/components/ai-elements/image-preview-dialog.js";
 import { Button } from "@/components/ui/button.js";
@@ -9,6 +9,7 @@ import { hcode, isRemote } from "../bridge";
 import { useAppStore } from "../store/appStore";
 import { restoreImage } from "../store/messageAttachments";
 import { ActionButton } from "./ActionButton";
+import { ImageGenerationProgress } from "./ImageGenerationProgress";
 
 interface GeneratedImageProps {
   row: AssistantTextRow;
@@ -73,11 +74,7 @@ export function GeneratedImage({ row, turnRows, composerViewId }: GeneratedImage
     }
   };
 
-  if (row.state === "streaming") {
-    return <div role="status" className="flex items-center gap-2 py-3 text-ui-base text-foreground-subtle">
-      <LoaderCircleIcon aria-hidden className="size-4 motion-safe:animate-spin" />{row.text}
-    </div>;
-  }
+  if (row.state === "streaming") return <ImageGenerationProgress startedAt={row.createdAt} />;
 
   const failed = active && failedSource === active.src;
   if (!active || failed) {

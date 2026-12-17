@@ -30,6 +30,13 @@ describe("Codex 图片消息", () => {
     expect(mirror.rows).toEqual(projector.snapshot());
   });
 
+  it("恢复进行中的图片时沿用图片开始时间，排除本轮之前的等待", () => {
+    const rows = projectCodexTurns([{ ...turn, status: "inProgress", startedAt: 10, items: [
+      { ...image, status: "inProgress", result: null, startedAtMs: 45_000 },
+    ] }]).snapshot();
+    expect(ofKind(rows, "assistantText")[0]).toMatchObject({ state: "streaming", createdAt: 45_000 });
+  });
+
   it("只移除同轮同路径的 Markdown 内嵌图，保留文字、链接、代码和后续轮次", () => {
     const link = "![预览](file:///tmp/image%20one.png)";
     const keep = "[下载](/tmp/image%20one.png) ![另一张](/tmp/b.png) `" + link + "`";
