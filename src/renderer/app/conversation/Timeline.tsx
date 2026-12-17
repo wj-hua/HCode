@@ -20,7 +20,6 @@ import type {
 import type { ForkMode, PermissionRequestEvent } from "@hcode/shared/types";
 import { isTurnStartInput } from "@hcode/shared/conversationTurns";
 import { lostContextAfterCompaction } from "@hcode/shared/conversationChanges";
-import { Button } from "@/components/ui/button.js";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.js";
 import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -36,7 +35,8 @@ import {
   groupConsecutiveAssistantSummaries,
 } from "@/v4/conversationAssistantWorkItems.js";
 import { toast } from "@/components/ui/toast.js";
-import { ControlHintTooltip } from "@/ControlHintTooltip.js";
+import { ActionButton } from "./ActionButton";
+import { GeneratedImage } from "./GeneratedImage";
 import { MessageResponse } from "@/components/ai-elements/message.js";
 import { ChatLoading } from "./ChatLoading";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning.js";
@@ -114,7 +114,7 @@ export function Timeline({
     <div className="flex flex-col gap-6">
       {turns.map((turn, index) => {
         const owned = presentation ? presentationTaskForTurn(entries, presentation, turn.turnId) : undefined;
-        const content = <TurnView key={turn.turnId} turn={turn} unit={units.get(turn.turnId)} workspacePath={workspacePath} permissions={permissions} isLast={index === turns.length - 1} running={running} canFork={owned ? false : canFork} canResend={owned ? false : canResend} lastUserRowId={lastUserRowId} highlightedRowId={highlightedRowId} warnCompactionContextLoss={warnCompactionContextLoss} />;
+        const content = <TurnView composerViewId={canResend && !owned ? presentation?.viewId : undefined} key={turn.turnId} turn={turn} unit={units.get(turn.turnId)} workspacePath={workspacePath} permissions={permissions} isLast={index === turns.length - 1} running={running} canFork={owned ? false : canFork} canResend={owned ? false : canResend} lastUserRowId={lastUserRowId} highlightedRowId={highlightedRowId} warnCompactionContextLoss={warnCompactionContextLoss} />;
         if (!owned || Object.keys(permissions).length) return content;
         const highlighted = turn.rows.some(row => row.rowId === highlightedRowId);
         const isSource = presentation && presentationBelongsToSource(owned.entry, presentation);
@@ -133,6 +133,7 @@ export function Timeline({
 }
 
 function TurnView({
+  composerViewId,
   turn,
   unit,
   workspacePath,
@@ -145,6 +146,7 @@ function TurnView({
   highlightedRowId,
   warnCompactionContextLoss,
 }: {
+  composerViewId?: string;
   turn: Turn;
   unit?: ConversationTurnRenderUnit;
   workspacePath: string;
@@ -166,7 +168,9 @@ function TurnView({
     : undefined;
   const renderRow = (row: ConversationRow) => (
     <div key={row.rowId} data-search-row-id={row.rowId} className={row.rowId === highlightedRowId ? "rounded-lg ring-2 ring-primary/50" : undefined}>
-      <RowView row={row} workspacePath={workspacePath} permissions={permissions} canFork={canFork} canResend={canResend} isLastUser={row.rowId === lastUserRowId} isActiveReasoning={row.rowId === activeReasoningRowId} />
+      {row.kind === "assistantText" && row.generatedImage ? (
+        <GeneratedImage row={row} turnRows={turn.rows} composerViewId={composerViewId} />
+      ) : <RowView row={row} workspacePath={workspacePath} permissions={permissions} canFork={canFork} canResend={canResend} isLastUser={row.rowId === lastUserRowId} isActiveReasoning={row.rowId === activeReasoningRowId} />}
     </div>
   );
   const work: WorkContext = {
@@ -412,22 +416,6 @@ const FORK_ACTIONS: { mode: ForkMode; label: string; hint: string; icon: typeof 
 const copyText = (text: string) => {
   void hcode.invoke("app:copyText", text).then(() => toast("已复制"));
 };
-
-function ActionButton({ label, hint, icon: Icon, disabled, onClick }: {
-  label: string;
-  hint?: string;
-  icon: typeof GitBranchIcon;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <ControlHintTooltip title={label} {...(hint ? { description: hint } : {})}>
-      <Button type="button" variant="ghost" size="icon-sm" aria-label={label} disabled={disabled} onClick={onClick}>
-        <Icon />
-      </Button>
-    </ControlHintTooltip>
-  );
-}
 
 function MessageActions({ row, canFork, canResend, isLastUser }: {
   row: UserInputRow;

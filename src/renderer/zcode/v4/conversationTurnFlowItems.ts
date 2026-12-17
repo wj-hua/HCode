@@ -68,9 +68,11 @@ export function buildConversationFlowItems(options: {
     if (tailRowIds.has(row.rowId)) continue;
     if (
       isAssistantTextRow(row) &&
-      (row.rowId === options.visibleAssistantTextRow?.rowId || !historyRowIds.has(row.rowId)) &&
-      !followingRowIds.has(row.rowId) &&
-      !tailRowIds.has(row.rowId) &&
+      // 生图本身就是交付内容，即使后面还有工具调用和文字说明也要留在正文。
+      (row.generatedImage || (
+        (row.rowId === options.visibleAssistantTextRow?.rowId || !historyRowIds.has(row.rowId)) &&
+        !followingRowIds.has(row.rowId)
+      )) &&
       !options.timelineOnly
     ) {
       items.push({

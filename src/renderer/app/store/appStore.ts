@@ -153,7 +153,7 @@ export interface AppState {
   settingsTab: "general" | "agents" | "memory" | "notifications" | "extensions" | "shortcuts" | "remote";
   fullscreen: boolean;
   /** 编辑重发：待写入某个会话输入框的内容，输入框挂载后取走。 */
-  composerPrefill: { viewId: string; text: string; images: ImageInput[]; files: FileInput[] } | null;
+  composerPrefill: { viewId: string; append?: boolean; text: string; images: ImageInput[]; files: FileInput[] } | null;
 
   init(): Promise<void>;
   refreshAgentStatuses(): Promise<void>;

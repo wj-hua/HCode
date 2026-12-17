@@ -11,12 +11,18 @@ export async function restoreMessageAttachments(row: UserRow): Promise<{ images:
   const images: ImageInput[] = [];
   const files: FileInput[] = [];
   for (const item of row.attachments ?? []) {
-    const inline = /^data:([^;,]+);base64,([\s\S]*)$/.exec(item.ref);
-    if (inline) images.push({ mimeType: inline[1]!, data: inline[2]!, name: item.fileName });
-    else if (item.ref.startsWith(REMOTE_MEDIA_PATH)) images.push(await readOriginalImage(item.ref, item.fileName));
+    const image = await restoreImage(item.ref, item.fileName);
+    if (image) images.push(image);
     else if (item.ref.startsWith("/")) files.push({ path: item.ref, name: item.fileName, mimeType: item.mime, size: item.bytes });
   }
   return { images, files };
+}
+
+/** 编辑用户消息和继续修改生成图片时，只有本机数据和会话签名引用可还原为输入。 */
+export async function restoreImage(ref: string, name: string): Promise<ImageInput | undefined> {
+  const inline = /^data:([^;,]+);base64,([\s\S]*)$/.exec(ref);
+  if (inline) return { mimeType: inline[1]!, data: inline[2]!, name };
+  if (ref.startsWith(REMOTE_MEDIA_PATH)) return readOriginalImage(ref, name);
 }
 
 async function readOriginalImage(ref: string, name: string): Promise<ImageInput> {

@@ -22,6 +22,7 @@ import {
 } from "../rowProjectorBase.js";
 import type { FileInput, ImageInput } from "../../../shared/types.js";
 
+import { codexImage, withoutGeneratedImages } from "./codexImage.js";
 import { readAsyncQuestions } from "../../../shared/codexAsyncQuestions.js";
 
 export type CodexItem = JsonRecord & { type: string; id: string };
@@ -256,6 +257,7 @@ export class CodexRowProjector extends RowProjectorBase {
   private readonly itemRows = new Map<string, number>();
   /** 实时发送时已在本地写过用户气泡，跳过服务端回显的第一条 userMessage。 */
   private skipNextUserEcho = false;
+  private readonly generatedPaths = new Set<string>();
   private planRowId: number | null = null;
 
   beginLocalTurn(text: string, at: number, images?: readonly ImageInput[], files?: readonly FileInput[], turnId?: string) {
@@ -264,6 +266,7 @@ export class CodexRowProjector extends RowProjectorBase {
   }
 
   protected override onTurnClosed() {
+    this.generatedPaths.clear();
     this.planRowId = null;
     this.skipNextUserEcho = false;
   }
@@ -312,6 +315,20 @@ export class CodexRowProjector extends RowProjectorBase {
     this.ensureTurn(at);
   }
 
+  /** 一次生成对应一行，通知重发和历史回放都按原生 item ID 定位。 */
+  private putImage(item: CodexItem, at: number, started: boolean) {
+    const rowId = this.itemRows.get(item.id);
+    const previous = rowId === undefined ? undefined : this.rows.get(rowId);
+    if (previous && (previous.kind !== "assistantText" || previous.state === "complete")) return;
+    const content = codexImage(item, started);
+    if (content.generatedImage?.ref && typeof item.savedPath === "string") this.generatedPaths.add(item.savedPath);
+    const row: AssistantTextRow = {
+      ...(previous ?? this.base(at)), kind: "assistantText", assistantResponseId: item.id, ...content,
+    };
+    this.itemRows.set(item.id, row.rowId);
+    this.put(row);
+  }
+
   itemStarted(item: CodexItem, at: number) {
     if (item.type === "userMessage") {
       if (this.skipNextUserEcho) {
@@ -327,6 +344,7 @@ export class CodexRowProjector extends RowProjectorBase {
     }
     this.ensureTurn(at);
     if (this.itemRows.has(item.id)) return;
+    if (item.type === "imageGeneration") return this.putImage(item, at, true);
     if (item.type === "agentMessage") {
       const row: AssistantTextRow = {
         ...this.base(at),
@@ -366,13 +384,17 @@ export class CodexRowProjector extends RowProjectorBase {
     this.ensureTurn(at);
     const existing = this.itemRows.get(item.id);
     switch (item.type) {
+      case "imageGeneration":
+        return this.putImage(item, at, false);
       case "agentMessage":
       case "plan": {
-        const text = typeof item.text === "string" ? item.text : "";
+        const previous = existing === undefined ? undefined : this.rows.get(existing);
+        const fallback = previous?.kind === "assistantText" ? previous.text : "";
+        const text = withoutGeneratedImages(typeof item.text === "string" && item.text ? item.text : fallback, this.generatedPaths);
         const questions = item.type === "agentMessage" && item.delivery === "async" ? readAsyncQuestions(item.id, item.questions) : [];
         const metadata = questions.length ? { asyncQuestions: questions } : {};
         if (existing !== undefined) {
-          this.patch<AssistantTextRow>(existing, (row) => ({ ...row, ...metadata, text: text || row.text, state: "complete" }));
+          this.patch<AssistantTextRow>(existing, (row) => ({ ...row, ...metadata, text, state: "complete" }));
         } else if (text.trim() || questions.length) {
           const row: AssistantTextRow = {
             ...metadata,

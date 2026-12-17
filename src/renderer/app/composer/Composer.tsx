@@ -297,15 +297,20 @@ export function Composer({
     if (persistedKey) saveDraft(persistedKey, text, files);
   }, [persistedKey, text, files]);
 
-  // 编辑重发：消息被放回输入框
+  // 生图操作仅追加到当前会话草稿，编辑重发仍按原消息替换。
   const prefill = useAppStore((state) => state.composerPrefill);
   useEffect(() => {
     if (!prefill || prefill.viewId !== conversation.viewId) return;
     prediction.dismiss();
-    setText(prefill.text);
-    setImages(prefill.images);
-    setFiles(prefill.files);
-    setCaret(prefill.text.length);
+    if (prefill.append) {
+      if (prefill.text) setText(current => [current, prefill.text].filter(Boolean).join("\n"));
+      if (prefill.images.length) setImages(current => [...current, ...prefill.images]);
+    } else {
+      setText(prefill.text);
+      setImages(prefill.images);
+      setFiles(prefill.files);
+      setCaret(prefill.text.length);
+    }
     useAppStore.setState({ composerPrefill: null });
     requestAnimationFrame(() => textareaRef.current?.focus());
   }, [prefill, conversation.viewId]);

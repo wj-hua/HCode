@@ -98,6 +98,15 @@ export function sanitizeImageSourceForLog(source: string) {
 }
 
 async function readBoundedImageBlob(source: string) {
+  // 桌面 CSP 不允许 fetch(data:)，本机原图直接解码，不放宽 connect-src。
+  const inline = /^data:(image\/[a-zA-Z0-9.+-]+);base64,/.exec(source);
+  if (inline) {
+    const data = source.slice(inline[0].length);
+    if (data.length > Math.ceil(MAX_DOWNLOAD_BYTES / 3) * 4) throw new ImageDownloadError("file_too_large");
+    const bytes = Uint8Array.from(atob(data), character => character.charCodeAt(0));
+    if (bytes.length > MAX_DOWNLOAD_BYTES) throw new ImageDownloadError("file_too_large");
+    return new Blob([bytes], { type: inline[1] });
+  }
   const controller = new AbortController();
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   try {
@@ -166,11 +175,9 @@ export function ImagePreviewDialog({
   open: boolean;
 }) {
   const { intl } = useZCodeIntl();
-  const platform = useOptionalPlatform();
   const [activeIndex, setActiveIndex] = useState(initialIndex);
   const [previewScale, setPreviewScale] = useState(1);
   const [previewOffset, setPreviewOffset] = useState(defaultPreviewOffset);
-  const [isDownloading, setIsDownloading] = useState(false);
   const [videoState, setVideoState] = useState<"loading" | "ready" | "unsupported">("loading");
   const previewViewportRef = useRef<HTMLDivElement>(null);
   const previewImageRef = useRef<HTMLImageElement>(null);
@@ -184,6 +191,7 @@ export function ImagePreviewDialog({
   const activeItem = items[activeIndex];
   const activeItemIsVideo = activeItem?.mediaType?.startsWith("video/") === true;
   const hasMultiple = items.length > 1;
+  const { isDownloading, downloadActiveImage } = useImageDownload(activeItem);
 
   const resetPreviewTransform = () => {
     const viewport = previewViewportRef.current;
@@ -324,70 +332,6 @@ export function ImagePreviewDialog({
     dragStartRef.current = remainingPointer
       ? { offset: previewOffset, pointer: remainingPointer }
       : null;
-  };
-
-  const downloadActiveImage = async () => {
-    if (!activeItem?.src || activeItemIsVideo || isDownloading) return;
-    setIsDownloading(true);
-    try {
-      if (platform?.saveFile && isHttpSource(activeItem.src)) {
-        const result = await platform.saveFile({
-          sourceUrl: activeItem.src,
-          suggestedName: `${safeDownloadBaseName(activeItem)}.png`,
-        });
-        if (result.canceled) return;
-        if (!result.success || !result.path) throw new Error(result.error || "save_failed");
-        toast(intl.formatMessage({ id: "markdownImage.downloadSucceeded" }, { path: result.path }));
-        return;
-      }
-
-      let blob: Blob;
-      try {
-        blob = await readBoundedImageBlob(activeItem.src);
-      } catch (error) {
-        if (
-          !platform?.saveFile &&
-          isHttpSource(activeItem.src) &&
-          !(error instanceof ImageDownloadError && error.code === "file_too_large")
-        ) {
-          // <img> 可显示无 CORS 资源，但 fetch 无法读取；交给浏览器原生导航避免假失败。
-          startBrowserNativeDownload(activeItem.src);
-          toast(intl.formatMessage({ id: "markdownImage.downloadStarted" }));
-          return;
-        }
-        throw error;
-      }
-      const extension = imageExtensionByMediaType[blob.type.toLowerCase()] ?? "png";
-      const filename = `${safeDownloadBaseName(activeItem)}.${extension}`;
-      if (platform?.saveFile) {
-        const result = await platform.saveFile({
-          data: await blob.arrayBuffer(),
-          suggestedName: filename,
-        });
-        if (result.canceled) return;
-        if (!result.success || !result.path) throw new Error(result.error || "save_failed");
-        toast(intl.formatMessage({ id: "markdownImage.downloadSucceeded" }, { path: result.path }));
-        return;
-      }
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = objectUrl;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(objectUrl);
-      toast(intl.formatMessage({ id: "markdownImage.downloadStarted" }));
-    } catch (error) {
-      logger.warn("[ImagePreviewDialog] 图片下载失败", {
-        // 签名 URL 的 userinfo/query/fragment 不参与排障，禁止写入持久化日志。
-        src: sanitizeImageSourceForLog(activeItem.src),
-        error: error instanceof Error ? error.message : String(error),
-      });
-      toast(intl.formatMessage({ id: "markdownImage.downloadFailed" }));
-    } finally {
-      setIsDownloading(false);
-    }
   };
 
   return (
@@ -561,4 +505,76 @@ export function ImagePreviewDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** 正文和预览层共用相同的下载限制、文件命名、取消和错误提示。 */
+export function useImageDownload(activeItem?: ImagePreviewDialogItem) {
+  const platform = useOptionalPlatform();
+  const { intl } = useZCodeIntl();
+  const [isDownloading, setIsDownloading] = useState(false);
+  const downloadActiveImage = async () => {
+    if (!activeItem?.src || activeItem.mediaType?.startsWith("video/") || isDownloading) return;
+    setIsDownloading(true);
+    try {
+      if (platform?.saveFile && isHttpSource(activeItem.src)) {
+        const result = await platform.saveFile({
+          sourceUrl: activeItem.src,
+          suggestedName: `${safeDownloadBaseName(activeItem)}.png`,
+        });
+        if (result.canceled) return;
+        if (!result.success || !result.path) throw new Error(result.error || "save_failed");
+        toast(intl.formatMessage({ id: "markdownImage.downloadSucceeded" }, { path: result.path }));
+        return;
+      }
+
+      let blob: Blob;
+      try {
+        blob = await readBoundedImageBlob(activeItem.src);
+      } catch (error) {
+        if (
+          !platform?.saveFile &&
+          isHttpSource(activeItem.src) &&
+          !(error instanceof ImageDownloadError && error.code === "file_too_large")
+        ) {
+          // <img> 可显示无 CORS 资源，但 fetch 无法读取；交给浏览器原生导航避免假失败。
+          startBrowserNativeDownload(activeItem.src);
+          toast(intl.formatMessage({ id: "markdownImage.downloadStarted" }));
+          return;
+        }
+        throw error;
+      }
+      const extension = imageExtensionByMediaType[blob.type.toLowerCase()] ?? "png";
+      const filename = `${safeDownloadBaseName(activeItem)}.${extension}`;
+      if (platform?.saveFile) {
+        const result = await platform.saveFile({
+          data: await blob.arrayBuffer(),
+          suggestedName: filename,
+        });
+        if (result.canceled) return;
+        if (!result.success || !result.path) throw new Error(result.error || "save_failed");
+        toast(intl.formatMessage({ id: "markdownImage.downloadSucceeded" }, { path: result.path }));
+        return;
+      }
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+      toast(intl.formatMessage({ id: "markdownImage.downloadStarted" }));
+    } catch (error) {
+      logger.warn("[ImagePreviewDialog] 图片下载失败", {
+        // 签名 URL 的 userinfo/query/fragment 不参与排障，禁止写入持久化日志。
+        src: sanitizeImageSourceForLog(activeItem.src),
+        error: error instanceof Error ? error.message : String(error),
+      });
+      toast(intl.formatMessage({ id: "markdownImage.downloadFailed" }));
+    } finally {
+      setIsDownloading(false);
+    }
+  };
+
+  return { isDownloading, downloadActiveImage };
 }

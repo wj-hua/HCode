@@ -29,12 +29,21 @@ export class RemoteMedia {
   }
 
   mapRow(row: ConversationRow, source: RemoteMediaSource): ConversationRow {
+    if (row.kind === "assistantText" && row.generatedImage) {
+      // 生图复用附件的签名和摘要校验。桌面 Finder 路径不能进入远程消息。
+      const ref = row.generatedImage.ref;
+      return { ...row, generatedImage: ref ? { ref: this.imageUrl(source, row.rowId, 0, ref) } : {} };
+    }
     if (row.kind === "assistantText") return { ...row, text: mapMarkdownImages(row.text, markdown => `${REMOTE_MEDIA_PATH}${this.references.encode<ImageReference>({ source, rowId: row.rowId, markdown })}`) };
     if (row.kind !== "userInput" || !row.attachments) return row;
     return { ...row, attachments: row.attachments.map((attachment, index) => {
       if (!INLINE_IMAGE.test(attachment.ref)) return attachment;
-      return { ...attachment, ref: `${REMOTE_MEDIA_PATH}${this.references.encode<ImageReference>({ source, rowId: row.rowId, index, digest: digest(attachment.ref) })}` };
+      return { ...attachment, ref: this.imageUrl(source, row.rowId, index, attachment.ref) };
     }) };
+  }
+
+  private imageUrl(source: RemoteMediaSource, rowId: number, index: number, ref: string) {
+    return REMOTE_MEDIA_PATH + this.references.encode<ImageReference>({ source, rowId, index, digest: digest(ref) });
   }
 
   /** 文档内嵌图片和文件面板使用同一认证地址，发地址和取字节时分别校验目录。 */
@@ -65,7 +74,9 @@ export class RemoteMedia {
       if (!referenced) throw new RemoteMediaNotFound();
       return readMarkdownImage(reference.markdown, "ref" in reference.source ? reference.source.ref.projectPath : reference.source.projectPath);
     }
-    const ref = row?.kind === "userInput" ? row.attachments?.[reference.index]?.ref : undefined;
+    let ref: string | undefined;
+    if (row?.kind === "assistantText") ref = row.generatedImage?.ref;
+    if (row?.kind === "userInput") ref = row.attachments?.[reference.index]?.ref;
     if (!ref || digest(ref) !== reference.digest) throw new RemoteMediaNotFound();
     const match = INLINE_IMAGE.exec(ref);
     if (!match) throw new RemoteMediaNotFound();

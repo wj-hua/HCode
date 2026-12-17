@@ -58,7 +58,7 @@ const IMAGE_MIME: Record<string, string> = {
   ".gif": "image/gif",
   ".webp": "image/webp",
 };
-const MAX_LOCAL_IMAGE_BYTES = 20 * 1024 * 1024;
+export const MAX_LOCAL_IMAGE_BYTES = 20 * 1024 * 1024;
 
 /** localImage 只记录了本地路径：读出来转成 data URL；文件已不在或过大时退回文字占位。 */
 export function localImageAttachment(path: string): UserAttachment | null {
@@ -219,7 +219,12 @@ export class RowProjectorBase {
       const row = this.rows.get(rowId);
       if (!row || row.turnId !== turn.turnId) continue;
       if ((row.kind === "assistantText" || row.kind === "reasoning") && row.state === "streaming") {
-        this.put({ ...row, state: interrupted ? "interrupted" : "complete" } as ConversationRow);
+        if (row.kind === "assistantText" && row.generatedImage) {
+          // 没有收到生图完成事件时不能把等待状态当作成功。
+          this.put({ ...row, state: interrupted ? "interrupted" : "failed", text: interrupted ? "图片生成已中断" : "生成结束，未收到图片" });
+        } else {
+          this.put({ ...row, state: interrupted ? "interrupted" : "complete" } as ConversationRow);
+        }
       } else if (
         row.kind === "toolCall" &&
         (row.status === "running" ||
