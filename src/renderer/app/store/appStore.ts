@@ -40,7 +40,7 @@ import { usePromptSuggestionStore } from '../composer/promptSuggestionStore';
 import { discardPersisted, loadQueue, saveQueue } from "../composer/persist";
 import { useUiStore } from "./uiStore";
 import { selectConversationWorkspace } from "./conversationWorkspaceActions";
-import { SessionViewSync } from "./sessionViewSync";
+import { sessionViews } from "./sessionViewSync";
 import { refreshConversation, refreshSessionList } from "./refreshActions";
 import { loadRemoteHistory, mergeHistoryRows } from "./remoteHistoryActions";
 import { openExternalSessionRequest, openSessionLink, takeSessionLink } from "./sessionLinkActions";
@@ -320,7 +320,6 @@ function lastProjectAgent(list: SessionSummary[] | undefined): AgentKind | undef
 let draftSeq = 0;
 
 export const useAppStore = create<AppState>((set, get) => {
-  const sessionViews = new SessionViewSync();
   const manualModelViews = new Set<string>();
   // 连续置顶不同会话时逐次读取最新设置，避免后一次补丁覆盖前一次。
   let pinUpdate = Promise.resolve();

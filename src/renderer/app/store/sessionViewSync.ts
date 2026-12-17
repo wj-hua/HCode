@@ -12,6 +12,7 @@ function identityKey(identity: SessionIdentity): string {
 export class SessionViewSync {
   private readonly rows = new Map<string, ConversationRow[]>();
   private readonly states = new Map<string, ChatStateEvent>();
+  private readonly listeners = new Map<string, Set<() => void>>();
   private readonly nativeKeys = new Map<string, string>();
   private readonly startedAt = new Map<string, number>();
   private readonly historyLoads = new Map<string, symbol>();
@@ -51,6 +52,22 @@ export class SessionViewSync {
     this.historyCursors.set(sessionKey, cursor);
   }
 
+  /** 协作面板按执行 key 读取同一份快照，续聊复用原生 ID 时不会改写上一次调用的展示。 */
+  stateFor(sessionKey: string) {
+    return this.states.get(sessionKey);
+  }
+
+  /** 仅通知正在展示该次执行的组件，最后一个视图卸载时释放订阅。 */
+  subscribeState(sessionKey: string, notify: () => void) {
+    const group = this.listeners.get(sessionKey) ?? new Set<() => void>();
+    group.add(notify);
+    this.listeners.set(sessionKey, group);
+    return () => {
+      group.delete(notify);
+      if (!group.size) this.listeners.delete(sessionKey);
+    };
+  }
+
   /** init 前后的状态共用执行 key；后续省略原生 ID 的通知仍保留已确认的关联。 */
   captureState(event: ChatStateEvent): ChatStateEvent {
     const previousKey = event.sessionId ? this.nativeKeys.get(identityKey({ ...event, id: event.sessionId })) : undefined;
@@ -75,6 +92,7 @@ export class SessionViewSync {
     if (state.state === "running" || state.state === "awaitingApproval" || state.backgroundTasks) {
       if (!this.startedAt.has(state.sessionKey)) this.startedAt.set(state.sessionKey, Date.now());
     } else this.startedAt.delete(state.sessionKey);
+    this.listeners.get(event.sessionKey)?.forEach(notify => notify());
     return state;
   }
 
@@ -116,5 +134,8 @@ export class SessionViewSync {
     this.historyCursors.delete(sessionKey);
     this.states.delete(sessionKey);
     this.startedAt.delete(sessionKey);
+    this.listeners.get(sessionKey)?.forEach(notify => notify());
   }
 }
+
+export const sessionViews = new SessionViewSync();
