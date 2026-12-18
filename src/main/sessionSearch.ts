@@ -1,3 +1,4 @@
+import { codexThreadIdFromPath } from "./agents/codex/codexHistory.js";
 import { createReadStream } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -36,7 +37,7 @@ async function filePaths(sessions: readonly SessionSummary[]): Promise<Map<strin
   ]);
   for (const path of claude) paths.set(`claude:${basename(path, ".jsonl")}`, path);
   for (const path of codex) {
-    const id = /([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/i.exec(path)?.[1];
+    const id = codexThreadIdFromPath(path);
     if (id) paths.set(`codex:${id}`, path);
   }
   return paths;

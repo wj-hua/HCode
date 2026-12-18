@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS, type AgentKind, type ChatStateEvent, type ConversationRow, type SessionSummary } from "@hcode/shared/types";
 
 const { invoke, listeners } = vi.hoisted(() => ({ invoke: vi.fn(), listeners: new Map<string, (event: unknown) => void>() }));
-vi.mock("../bridge", () => ({ isRemote: false, hcode: { invoke, on: (channel: string, listener: (event: unknown) => void) => { listeners.set(channel, listener); return () => listeners.delete(channel); } } }));
+vi.mock("../bridge", () => ({ isRemote: false, remoteBridge: undefined, hcode: { invoke, on: (channel: string, listener: (event: unknown) => void) => { listeners.set(channel, listener); return () => listeners.delete(channel); } } }));
 vi.mock("@/components/ui/toast.js", () => ({ toast: vi.fn() }));
 vi.mock("@/useTheme.js", () => ({ applyTheme: vi.fn() }));
 import { useAppStore } from "./appStore";
@@ -337,4 +337,43 @@ it("打开历史或实时会话时展示并沿用该会话自身的模型与思�
     model: "gemini-4-hydrogen",
     effort: "high",
   });
+});
+
+it("只更新变更的外部 Codex 标签页，连续写入合并，最终答复和标题一起出现", async () => {
+  summary.agent = "codex";
+  await useAppStore.getState().openSession(summary);
+  vi.useFakeTimers();
+  const changed = (id: string) => listeners.get("sessions:indexChanged")!({ projectPaths: [], codexThreadIds: [id] });
+  const loads = () => invoke.mock.calls.filter(([channel]) => channel === "sessions:load").length;
+  changed("unrelated");
+  await vi.advanceTimersByTimeAsync(200);
+  expect(loads()).toBe(1);
+  summary = { ...summary, title: "评审结果" };
+  changed("unrelated");
+  changed(summary.id);
+  changed(summary.id);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(loads()).toBe(2);
+  expect(useAppStore.getState().conversations[summary.id]?.title).toBe("评审结果");
+  emitState("running");
+  emitRows("本地续聊");
+  changed(summary.id);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(loads()).toBe(2);
+  expect(useAppStore.getState().conversations[summary.id]?.rows).toEqual([response("本地续聊")]);
+});
+
+it("首次读取期间写入的外部最终答复不会被漏掉", async () => {
+  summary.agent = "codex";
+  vi.useFakeTimers();
+  const first = Promise.withResolvers<unknown>();
+  invoke.mockReturnValueOnce(first.promise);
+  const opening = useAppStore.getState().openSession(summary);
+  listeners.get("sessions:indexChanged")!({ projectPaths: [], codexThreadIds: [summary.id] });
+  await vi.advanceTimersByTimeAsync(200);
+  invoke.mockResolvedValueOnce({ summary, rows: [response("完整答复")] });
+  first.resolve({ summary, rows: [response("中间进度")] });
+  await opening;
+  await vi.advanceTimersByTimeAsync(200);
+  expect(useAppStore.getState().conversations[summary.id]?.rows).toEqual([response("完整答复")]);
 });

@@ -202,6 +202,9 @@ function TurnView({
           <p>上下文压缩后本轮没有文件改动就结束了，可能已丢失任务上下文。请核对回复，必要时重新说明任务和工作目录。</p>
         </div>
       ) : null}
+      {isLast && header?.state === "running" && !running && presentation?.agent === "codex" && !presentation.sessionKey ? (
+        <div role="status" className="text-ui-sm text-foreground-subtle">等待外部 Codex 会话更新</div>
+      ) : null}
       {showThinking ? (
         <ChatLoading startedAt={header?.startedAt} />
       ) : null}

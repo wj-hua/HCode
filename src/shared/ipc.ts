@@ -236,7 +236,7 @@ export interface EventMap {
   "collaboration:expertDraftUpdated": ExpertDraft;
   "collaboration:updated": CollaborationSnapshot;
   "app:menuCommand": { command: AppCommand; index?: number; fromAccelerator?: boolean };
-  "sessions:indexChanged": { projectPaths: string[] };
+  "sessions:indexChanged": { projectPaths: string[]; codexThreadIds?: string[] };
   "projects:externalPathsAvailable": void;
   "sessions:externalRequestsAvailable": void;
   "chat:rows": ChatRowsEvent;

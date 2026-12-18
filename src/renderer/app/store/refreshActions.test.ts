@@ -58,3 +58,21 @@ it("列表刷新强制更新索引，重复点击不并发，失败保留原项�
   expect(state.sessionListRefreshing).toBe(false);
   expect(toast).toHaveBeenCalledWith(expect.stringContaining("index unavailable"), expect.anything());
 });
+
+it("外部读盘期间接管续聊，迟到的历史和错误均不覆盖本地会话", async () => {
+  const snapshot = Promise.withResolvers<SessionLoadResult>();
+  refreshHistory.mockReturnValueOnce(snapshot.promise);
+  const pending = refreshConversation("view", () => state, patch);
+  patch("view", { sessionKey: "local", runState: "running", rows: [row(8, "接管后的新回合")] });
+  snapshot.resolve({ summary: null, rows: [row(4, "旧回合")] });
+  await pending;
+  expect(state.conversations.view).toMatchObject({ refreshing: false, rows: [row(8, "接管后的新回合")] });
+
+  patch("view", { sessionKey: undefined, runState: "idle" });
+  refreshHistory.mockRejectedValueOnce(new Error("过期的读盘错误"));
+  const retry = refreshConversation("view", () => state, patch);
+  patch("view", { sessionKey: "next", runState: "running" });
+  await retry;
+  expect(state.conversations.view?.refreshError).toBeUndefined();
+  expect(state.conversations.view?.refreshing).toBe(false);
+});
