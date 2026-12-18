@@ -30,7 +30,7 @@ async function fixture(research = false, resumed = false, holdTurnReply = false,
       if (method === 'thread/start') return { thread: { id: 'thread' }, activePermissionProfile: { id: 'hcode_research' } };
       if (method === 'thread/resume') return { model: 'codex' };
       if (method === 'turn/start') { const result = { turn: { id: `turn-${++turns}` } }; if (!holdTurnReply) return result; return new Promise(resolve => { releaseTurn = () => resolve(result); }); }
-      if (method === 'thread/unsubscribe') return {};
+      if (method === 'thread/unsubscribe' || method === 'turn/steer') return {};
       if (method === 'thread/inject_items') return {};
       throw new Error(`未配置传输：${method}`);
     },
@@ -178,4 +178,35 @@ it('新增并行工具不关闭旧 Codex 线程已有的单项委派，未注册
     expect(f.requests.findLast(request => request.method === 'thread/inject_items')!.params).toMatchObject({ items: [expect.objectContaining({ content: [expect.objectContaining({ text: expect.stringContaining('call_agents') })] })] });
     expect(f.requests.filter(request => request.method === 'thread/start')).toHaveLength(1);
   } finally { f.session.close(); }
+});
+
+it('Codex 在收到原生插话回执后唤醒当前委派等待，空闲时不触发', async () => {
+  const data = await fixture();
+  const onSteer = vi.fn();
+  try {
+    await data.session.configureHosted({ root: data.root, tools: [], onSteer });
+    await data.session.send('开始委派');
+    expect(await data.session.steer('补充分工')).toEqual({ delivered: true });
+    expect(onSteer).toHaveBeenCalledTimes(1);
+    data.session.handleNotification('turn/completed', { turn: { id: 'turn-1', status: 'completed' } });
+    expect(await data.session.steer('已结束')).toMatchObject({ delivered: false });
+    expect(onSteer).toHaveBeenCalledTimes(1);
+  } finally { data.session.close(); }
+});
+
+it('旧 Codex 线程没有结果工具时保持原协议，不更换线程或假装支持后台委派', async () => {
+  const data = await fixture();
+  const legacy = { name: 'call_agent', description: '同步调用', schema: {}, execute: async () => ({ status: 'succeeded' }) };
+  const modern = { ...legacy, description: '后台调用', execute: async () => ({ status: 'running' }) };
+  const oldRuntime = { root: data.root, tools: [legacy] };
+  try {
+    await data.session.configureHosted(oldRuntime);
+    await data.session.send('旧版委派');
+    data.session.handleNotification('turn/completed', { turn: { id: 'turn-1', status: 'completed' } });
+    await data.session.configureHosted({ root: data.root, tools: [modern, { ...modern, name: 'await_agent_result' }], legacyCodex: oldRuntime });
+    await data.session.send('升级后继续');
+    expect(await data.call(1, 'hcode_call_agent', {})).toMatchObject({ success: true, contentItems: [{ text: expect.stringContaining('succeeded') }] });
+    expect(await data.call(2, 'hcode_await_agent_result', {})).toMatchObject({ success: false });
+    expect(data.requests.filter(request => request.method === 'thread/start')).toHaveLength(1);
+  } finally { data.session.close(); }
 });

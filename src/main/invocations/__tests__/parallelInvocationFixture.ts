@@ -1,4 +1,5 @@
 // 仅替换原生 Provider 传输；真实执行服务、文件工具、权限规则和落盘记录保持接通。
+import { callAndWait } from './awaitInvocation.js';
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,7 +37,7 @@ export async function parallelInvocationFixture() {
   const tasks: ParallelInvocationTask[] = [{ taskKey: 'ui', agent: 'agy', prompt: '只实现 UI 文件，业务文件只读', allowedPaths: ['ui.txt'] }, { taskKey: 'business', agent: 'codex', prompt: '只实现业务文件，UI 文件只读', allowedPaths: ['business.txt'] }];
   return { root, project, source, agents, execution, service, abort, runtime, tasks, sent, updates,
     handle: (next: typeof handler) => { handler = next; },
-    batch: (input = tasks) => runtime.tools!.find(tool => tool.name === 'call_agents')!.execute({ tasks: input }),
-    cleanup: async () => { abort.abort(); service.dispose(); execution.dispose(); await Promise.all(transports); await rm(root, { recursive: true, force: true }); },
+    batch: (input = tasks) => callAndWait(runtime, { tasks: input }, 'call_agents'),
+    cleanup: async () => { abort.abort(); service.dispose(); execution.dispose(); await Promise.all(transports); await rm(root, { recursive: true, force: true, maxRetries: 3 }); },
   };
 }

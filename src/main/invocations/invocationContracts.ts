@@ -8,7 +8,7 @@ export const invocationInputSchema = z.object({
   agent: z.enum(INVOCATION_AGENTS), prompt: z.string().min(1).max(INVOCATION_LIMITS.maxPromptLength).refine(value => Boolean(value.trim()), '提示词不能为空'),
   mode: z.enum(['read-only', 'execute']), model: z.string().min(1).optional(), continueInvocationId: z.string().uuid().optional(),
 }).strict();
-export const invocationWriteScopeSchema = z.object({ batchId: z.string().uuid(), taskKey: z.string().trim().min(1).max(120),
+export const invocationWriteScopeSchema = z.object({ batchId: z.string().uuid(), taskCount: z.number().int().positive().max(INVOCATION_LIMITS.maxParallelTasks).optional(), taskKey: z.string().trim().min(1).max(120),
   allowedPaths: z.array(adoptionPath.refine(path => !/[\*?\[\]]/.test(path), '文件范围不支持通配符')).min(1).max(INVOCATION_LIMITS.maxWritePaths),
 }).strict();
 export const parallelInvocationSchema = z.object({ tasks: z.array(z.object({

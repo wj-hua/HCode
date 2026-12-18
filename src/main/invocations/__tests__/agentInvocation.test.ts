@@ -1,4 +1,5 @@
 // 工具公开行为验证：真实执行服务和持久化，只有原生 Provider 传输被替换。
+import { callAndWait } from './awaitInvocation.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,9 +41,9 @@ async function fixture(outcome: 'succeeded' | 'failed' = 'succeeded', hold = fal
   const service = new AgentInvocationService(repository, execution, call => updates.push(call), () => 'selected-model', agents);
   const abort = new AbortController();
   const runtime = service.tools(source, 'source-turn', abort.signal);
-  return { service, execution, sent, updates, repository, agents, runtime, abort, call: (input: Record<string, unknown>) => runtime.tools![0]!.execute(input), finish: () => finish() };
+  return { service, execution, sent, updates, repository, agents, runtime, abort, call: (input: Record<string, unknown>) => callAndWait(runtime, input), finish: () => finish() };
 }
-it('主 AI 的提示词原样执行，当前项目和权限继承；真实结果回到同一次工具调用', async () => {
+it('主 AI 的提示词原样执行，当前项目和权限继承；使用委派编号取回真实结果', async () => {
   const f = await fixture();
   const prompt = '读取补丁并修复双重旋转，保留旧限制。';
   const result = await f.call({ agent: 'codex', mode: 'execute', prompt });
@@ -92,7 +93,7 @@ it.each(['read-only', 'execute'] as const)('agy %s 续聊保留原生身份与�
 it.each(['default', 'acceptEdits', 'on-request'] as const)('源权限 %s 不会给 agy 升级为完全放行，计划模式不能委派执行', async permissionMode => {
   const f = await fixture();
   const runtime = f.service.tools({ ...source, permissionMode }, 'limited', new AbortController().signal);
-  await runtime.tools![0]!.execute({ agent: 'agy', mode: 'execute', model: 'gemini-fixture', prompt: '按目标审批执行' });
+  await callAndWait(runtime, { agent: 'agy', mode: 'execute', model: 'gemini-fixture', prompt: '按目标审批执行' });
   expect(f.sent[0]?.permissionMode).toBe('default');
   const plan = f.service.tools({ ...source, permissionMode: 'plan' }, 'plan', new AbortController().signal);
   await expect(plan.tools![0]!.execute({ agent: 'agy', mode: 'execute', model: 'gemini-fixture', prompt: '不允许写入' })).rejects.toThrow('计划模式');
@@ -225,7 +226,7 @@ it.each(['running', 'stopping', 'interrupted', 'cancelled', 'failed'] as const)(
   expect(discover).toBeDefined();
   expect(await discover!.execute({})).toMatchObject({ invocations: [{ invocationId: saved.id, nativeSessionId: 'native-worker', prompt: saved.input.prompt, canContinue: true }] });
   expect(f.sent).toHaveLength(0);
-  const result = await runtime.tools![0]!.execute({ agent: 'codex', mode: 'execute', prompt: '继续原任务，先检查已有修改', continueInvocationId: saved.id });
+  const result = await callAndWait(runtime, { agent: 'codex', mode: 'execute', prompt: '继续原任务，先检查已有修改', continueInvocationId: saved.id });
   expect(result).toMatchObject({ status: 'succeeded', nativeSessionId: 'native-worker' });
   expect(f.sent).toHaveLength(1);
   expect(f.sent[0]).toMatchObject({ resumeSessionId: 'native-worker', model: 'selected-model' });
@@ -286,7 +287,7 @@ it('停止未获确认时仍保留项目写入锁，迟到原生终态之后才�
     const runtime = f.service.tools(source, 'next-turn', new AbortController().signal);
     await expect(runtime.tools![0]!.execute({ agent: 'codex', mode: 'execute', prompt: '新写入' })).rejects.toThrow('停止未确认');
     f.finish();
-    const next = runtime.tools![0]!.execute({ agent: 'codex', mode: 'execute', prompt: '已确认后的写入' });
+    const next = callAndWait(runtime, { agent: 'codex', mode: 'execute', prompt: '已确认后的写入' });
     await vi.waitFor(() => expect(f.sent).toHaveLength(2));
     f.finish();
     expect(await next).toMatchObject({ status: 'succeeded' });

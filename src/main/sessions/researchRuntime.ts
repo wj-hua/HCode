@@ -25,6 +25,10 @@ export interface HostedRuntime {
   tools?: HostedTool[];
   instructions?: string;
   memoryInstructions?: string;
+  /** 原生插话已提交，唤醒当前回合的委派等待，不取消执行。 */
+  onSteer?(): void;
+  /** 旧 Codex 线程的工具描述和参数在创建时冻结，必须按原协议绑定。 */
+  legacyCodex?: HostedRuntime;
 }
 
 /** 普通回合可组合多项宿主能力；所有能力必须绑定同一个项目。 */
@@ -37,6 +41,8 @@ export function mergeHosted(parts: (HostedRuntime | undefined)[]): HostedRuntime
   if (new Set(tools.map(tool => tool.name)).size !== tools.length) throw new Error('宿主工具名称重复');
   return {
     root, tools,
+    ...(runtimes.some(runtime => runtime.onSteer) ? { onSteer: () => { for (const runtime of runtimes) runtime.onSteer?.(); } } : {}),
+    ...(runtimes.some(runtime => runtime.legacyCodex) ? { legacyCodex: mergeHosted(runtimes.map(runtime => runtime.legacyCodex ?? runtime)) } : {}),
     instructions: runtimes.map(runtime => runtime.instructions).filter(Boolean).join('\n'),
     memoryInstructions: runtimes.map(runtime => runtime.memoryInstructions).filter(Boolean).join('\n'),
   };
