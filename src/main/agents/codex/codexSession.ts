@@ -1,5 +1,6 @@
 // 一个正在进行的 Codex 会话（对应 app-server 的一个 thread）。
 import { codexResearchTools } from "./researchTools.js";
+import { AWAIT_AGENT_RESULT } from "../../../shared/agentInvocation.js";
 import { HostedToolCalls } from "./hostedToolCalls.js";
 import { assertInvocationThreadIdle } from './invocationRecovery.js';
 import type { AgentSendParams } from '../types.js';
@@ -686,11 +687,13 @@ export class CodexSession {
     }
     if (this.research) return { delivered: false, reason: "协作研究回合不接受插话" };
     try {
+      const hosted = this.hosted;
       await this.host.client.request("turn/steer", {
         threadId: this.threadId,
         expectedTurnId: this.currentTurnId,
         input: turnInput(text, images, files),
       });
+      hosted?.onSteer?.();
       return { delivered: true };
     } catch (error) {
       return { delivered: false, reason: `Codex 拒绝插话：${error instanceof Error ? error.message : String(error)}` };
@@ -739,6 +742,10 @@ export class CodexSession {
   }
   private validateHostedCatalog() {
     this.hosted = this.requestedHosted;
+    // 原生线程无法追加工具，缺少结果工具时保留原同步协议，仍须逐项核对目录。
+    if (this.catalog && this.hosted?.legacyCodex && !this.catalog.some(spec => spec.name === `hcode_${AWAIT_AGENT_RESULT}` && spec.namespace == null)) {
+      this.hosted = this.hosted.legacyCodex;
+    }
     if (this.hosted && this.catalog) {
       const registered = this.hosted.tools?.filter(tool => this.catalog!.some(spec => spec.name === `hcode_${tool.name}` && spec.namespace == null)) ?? [];
       const missing = this.hosted.tools?.filter(tool => !registered.includes(tool)) ?? [];

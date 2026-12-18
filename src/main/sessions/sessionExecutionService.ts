@@ -16,6 +16,8 @@ export interface SessionExecutionHost {
   ordinaryTools?(params: ChatSendParams, turnId: string, signal: AbortSignal): HostedRuntime | undefined;
 }
 
+/** 普通回合自然结束会收回旧工具，已准入的后台委派可以跨回合继续。 */
+export const ORDINARY_TURN_COMPLETED = Symbol("ordinary-turn-completed");
 const CANCEL_ACK_TIMEOUT_MS = 30_000;
 
 interface PendingExecution {
@@ -147,7 +149,12 @@ export class SessionExecutionService {
     const recognized = this.ordinaryTurns.get(event.executionTurnId) === event.sessionKey || this.unconfirmed.get(event.executionTurnId) === event.sessionKey || this.pending.get(event.executionTurnId)?.sessionKey === event.sessionKey;
     if (recognized && event.nativeSessionId) this.observeIdentity(event.sessionKey, event.agent, event.nativeSessionId);
     if (recognized) this.releaseNative(event.executionTurnId);
-    if (this.ordinaryTurns.get(event.executionTurnId) === event.sessionKey) { this.ordinaryControllers.get(event.executionTurnId)?.abort.abort(); this.ordinaryControllers.delete(event.executionTurnId); this.ordinaryTurns.delete(event.executionTurnId); this.busy.delete(event.sessionKey); }
+    if (this.ordinaryTurns.get(event.executionTurnId) === event.sessionKey) {
+      this.ordinaryControllers.get(event.executionTurnId)?.abort.abort(event.outcome === "succeeded" ? ORDINARY_TURN_COMPLETED : undefined);
+      this.ordinaryControllers.delete(event.executionTurnId);
+      this.ordinaryTurns.delete(event.executionTurnId);
+      this.busy.delete(event.sessionKey);
+    }
     if (this.unconfirmed.get(event.executionTurnId) === event.sessionKey) { this.unconfirmed.delete(event.executionTurnId); this.busy.delete(event.sessionKey); }
     const pending = this.pending.get(event.executionTurnId);
     if (pending?.sessionKey === event.sessionKey) { this.pending.delete(event.executionTurnId); pending.resolve(event); }

@@ -25,6 +25,7 @@ export function invocationContinuationList(records: AgentInvocation[], busy: (ca
     const blockedReason = continuationBlockedReason(call, records, active);
     const status = !active && (call.status === 'running' || call.status === 'stopping') ? 'interrupted' : call.status;
     return { invocationId: call.id, agent: call.input.agent, mode: call.input.mode, model: call.input.model,
+      ...(call.writeScope ? { batchId: call.writeScope.batchId } : {}),
       nativeSessionId: call.nativeSessionId, status, prompt: call.input.prompt, error: call.error,
       canContinue: !blockedReason, ...(blockedReason ? { blockedReason } : {}) };
   }) };

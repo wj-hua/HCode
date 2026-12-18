@@ -4,6 +4,7 @@ import type { ScopedWriteFeedback } from './codeDelivery.js';
 export const INVOCATION_LIMITS = { maxPromptLength: 24_000, maxCallsPerTurn: 8, maxParallelTasks: 2, maxWritePaths: 40 } as const;
 export const CALL_AGENT_TOOL = 'call_agent';
 export const CALL_AGENTS_TOOL = 'call_agents';
+export const AWAIT_AGENT_RESULT = 'await_agent_result';
 export const LIST_AGENT_TARGETS_TOOL = 'list_agent_targets';
 export const LIST_AGENT_INVOCATIONS_TOOL = 'list_agent_invocations';
 export const INVOCATION_AGENTS = ['claude', 'codex', 'agy'] as const;
@@ -24,6 +25,8 @@ export interface ParallelInvocationTask {
 }
 export interface InvocationWriteScope {
   batchId: string;
+  /** 旧记录无批次总数，回读时不能仅凭现存条目推断整批成功。 */
+  taskCount?: number;
   taskKey: string;
   allowedPaths: string[];
 }
@@ -43,7 +46,8 @@ export interface AgentInvocation {
   writeScope?: InvocationWriteScope;
   writeFeedback?: ScopedWriteFeedback[];
 }
-export function invocationBelongsToSource(call: AgentInvocation, source: { agent: string; projectPath: string; sessionKey?: string; sessionId?: string }) {
+export type InvocationSource = Pick<ChatSendParams, 'agent' | 'projectPath' | 'sessionKey' | 'resumeSessionId'>;
+export function invocationBelongsToSource(call: { source: InvocationSource }, source: { agent: string; projectPath: string; sessionKey?: string; sessionId?: string }) {
   return call.source.agent === source.agent && call.source.projectPath === source.projectPath &&
     (call.source.sessionKey === source.sessionKey || Boolean(source.sessionId && call.source.resumeSessionId === source.sessionId));
 }

@@ -1,4 +1,5 @@
 // 从主 AI 工具入口验证并行、冲突反馈和真实文件结果，不替换写入策略或任务编排。
+import { callAndWait } from './awaitInvocation.js';
 import { readFile, writeFile, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -33,7 +34,7 @@ it('Gemini 与 Codex 同时进入受限执行，各自写入真实文件，批�
     expect(data.sent.find(input => input.agent === 'codex')!.permissionMode).toBe('read-only');
     expect(data.sent.every(input => input.research && !input.hosted && input.text.includes('不能运行构建或测试'))).toBe(true);
   } finally { release(); }
-  expect(await pending).toMatchObject({ status: 'succeeded', results: expect.arrayContaining([expect.objectContaining({ agent: 'agy', status: 'succeeded', output: 'FINISHED_agy', writeScope: { batchId: expect.any(String), taskKey: 'ui', allowedPaths: ['ui.txt'] } })]) });
+  expect(await pending).toMatchObject({ status: 'succeeded', results: expect.arrayContaining([expect.objectContaining({ agent: 'agy', status: 'succeeded', output: 'FINISHED_agy', writeScope: { batchId: expect.any(String), taskCount: 2, taskKey: 'ui', allowedPaths: ['ui.txt'] } })]) });
   expect(await readFile(join(data.project, 'ui.txt'), 'utf8')).toBe('new-ui.txt');
   expect(await readFile(join(data.project, 'business.txt'), 'utf8')).toBe('new-business.txt');
   const saved = await data.service.list(data.source.sessionKey);
@@ -99,7 +100,7 @@ it('活动批次阻止普通写入调用；全部结束后恢复直接调用', a
     expect(data.sent).toHaveLength(2);
   } finally { release(); }
   await pending;
-  expect(await data.runtime.tools![0]!.execute({ agent: 'codex', mode: 'execute', prompt: '集成验证' })).toMatchObject({ status: 'succeeded' });
+  expect(await callAndWait(data.runtime, { agent: 'codex', mode: 'execute', prompt: '集成验证' })).toMatchObject({ status: 'succeeded' });
 });
 
 it('权限、未准入 Gemini 或符号链接范围在派发前拒绝，不启动半批任务', async () => {

@@ -281,6 +281,8 @@ export class ClaudeSession {
         uuid,
         priority: "next",
       } as SDKUserMessage);
+      // 先写入流式输入，再结束工具等待，让 CLI 在这个工具间隙消费插话。
+      this.hosted?.onSteer?.();
     });
   }
 
