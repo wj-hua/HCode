@@ -43,7 +43,7 @@ export interface AgentEvents {
   commands(sessionKey: string, commands: SlashCommandOption[]): void;
   permission(event: PermissionRequestEvent): void;
   permissionResolved(event: PermissionResolvedEvent): void;
-  indexChanged(projectPaths: string[]): void;
+  indexChanged(projectPaths: string[], codexThreadIds?: string[]): void;
   /** 额度可能已变化（一轮对话结束、CLI 推送了额度更新），由 QuotaService 稍后重新读取。 */
   quotaStale(agent: AgentKind): void;
 }

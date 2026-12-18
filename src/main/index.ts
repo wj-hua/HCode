@@ -96,8 +96,12 @@ let remote: RemoteControlService | null = null;
 /** handle() 注册的全部 handler，远程操控按白名单复用。 */
 const invokeHandlers = new Map<InvokeChannel, (...args: unknown[]) => unknown>();
 
-function send<C extends EventChannel>(channel: C, payload: EventMap[C]) {
+function sendToWindow<C extends EventChannel>(channel: C, payload: EventMap[C]) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+}
+
+function send<C extends EventChannel>(channel: C, payload: EventMap[C]) {
+  sendToWindow(channel, payload);
   remote?.publish(channel, payload);
 }
 
@@ -212,7 +216,11 @@ async function bootstrap() {
       if (mainWindow && !mainWindow.isFocused()) app.dock?.bounce("informational");
     },
     permissionResolved: (event) => send("permission:resolved", event),
-    indexChanged: (projectPaths) => send("sessions:indexChanged", { projectPaths }),
+    indexChanged: (projectPaths, codexThreadIds) => {
+      // 目录变更包含未打开的线程，远程端只接收原有的项目索引通知。
+      sendToWindow("sessions:indexChanged", { projectPaths, codexThreadIds });
+      remote?.publish("sessions:indexChanged", { projectPaths });
+    },
     quotaStale: (agent) => quota?.markStale(agent),
   };
   const claude = new ClaudeAgent(events, buildAgentEnv, () => store.settings.agentPaths.claude,

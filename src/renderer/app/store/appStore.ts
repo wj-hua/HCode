@@ -41,7 +41,7 @@ import { discardPersisted, loadQueue, saveQueue } from "../composer/persist";
 import { useUiStore } from "./uiStore";
 import { selectConversationWorkspace } from "./conversationWorkspaceActions";
 import { sessionViews } from "./sessionViewSync";
-import { refreshConversation, refreshSessionList } from "./refreshActions";
+import { createCodexHistorySync, refreshConversation, refreshSessionList } from "./refreshActions";
 import { loadRemoteHistory, mergeHistoryRows } from "./remoteHistoryActions";
 import { openExternalSessionRequest, openSessionLink, takeSessionLink } from "./sessionLinkActions";
 import { restoreMessageAttachments } from "./messageAttachments";
@@ -352,6 +352,7 @@ export const useAppStore = create<AppState>((set, get) => {
     void get().loadModels(agent);
   };
 
+  const codexHistory = createCodexHistorySync(get);
   const patchHistory = (viewId: string, patch: Partial<Conversation>) => {
     const key = get().conversations[viewId]?.sessionKey;
     if (key && patch.rows) sessionViews.rememberHistory(key, patch.rows, patch.earlierRows);
@@ -563,10 +564,16 @@ export const useAppStore = create<AppState>((set, get) => {
       });
     });
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    hcode.on("sessions:indexChanged", () => {
+    const changedThreads = new Set<string>();
+    hcode.on("sessions:indexChanged", ({ codexThreadIds }) => {
+      for (const id of codexThreadIds ?? []) changedThreads.add(id);
       if (refreshTimer) return;
       refreshTimer = setTimeout(() => {
         refreshTimer = null;
+        if (changedThreads.size) {
+          codexHistory.changed(changedThreads);
+          changedThreads.clear();
+        }
         void get().refreshProjects();
         for (const [path, expanded] of Object.entries(get().expanded)) {
           if (expanded) void get().loadSessions(path);
@@ -658,6 +665,7 @@ export const useAppStore = create<AppState>((set, get) => {
       patchConversation(viewId, { ...latest, loading: false, deferredLoad: false, loadError: latest?.rows ? undefined : errorMessage(error) });
     } finally {
       if (currentLoad()) sessionViews.cancelHistoryLoad(viewId);
+      codexHistory.flush(viewId);
     }
   };
 
@@ -1035,7 +1043,10 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     async refreshSessionList() { await refreshSessionList(get, set); },
-    async refreshConversation(viewId) { await refreshConversation(viewId, get, patchHistory); },
+    async refreshConversation(viewId) {
+      await refreshConversation(viewId, get, patchHistory);
+      codexHistory.flush(viewId);
+    },
     async refreshProjects() {
       try {
         set({ projects: await hcode.invoke("projects:list") });

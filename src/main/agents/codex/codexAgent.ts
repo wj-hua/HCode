@@ -26,6 +26,7 @@ import { codexQuota, quotaError, quotaUnavailable } from "../quota.js";
 import { isRecord } from "../rowProjectorBase.js";
 import type { AgentEvents, AgentProvider, AgentSendParams } from "../types.js";
 import { AppServerClient, type ServerRequest } from "./appServerClient.js";
+import { codexHistoryTitle, codexThreadIdFromPath } from "./codexHistory.js";
 import { projectCodexTurns, type CodexTurn } from "./codexProjector.js";
 import { CodexSession } from "./codexSession.js";
 import { isCodexResearchVersion } from "../../sessions/researchRuntime.js";
@@ -36,6 +37,8 @@ import { listCodexSubagents } from "./subagents.js";
 const CODEX_HOME = process.env.CODEX_HOME ?? join(homedir(), ".codex");
 /** 列表里只显示人发起的会话（不含子 agent / 自动审查等内部线程）。 */
 const LISTED_SOURCES = ["cli", "vscode", "exec", "appServer"];
+
+const HISTORY_CHANGE_WINDOW_MS = 800;
 
 interface CodexThread {
   id: string;
@@ -60,13 +63,12 @@ interface CodexSkill {
 
 function toSummary(thread: CodexThread): SessionSummary | null {
   if (!thread.cwd || thread.parentThreadId || thread.ephemeral) return null;
-  const raw = (thread.name || thread.preview || "未命名会话").trim().split("\n")[0]!.trim();
   const updated = (thread.recencyAt ?? thread.updatedAt) * 1000;
   return {
     id: thread.id,
     agent: "codex",
     projectPath: thread.cwd,
-    title: raw.length > 80 ? `${raw.slice(0, 80)}…` : raw || "未命名会话",
+    title: codexHistoryTitle(thread.name, thread.preview),
     createdAt: thread.createdAt * 1000,
     updatedAt: updated,
     ...(thread.gitInfo?.branch ? { gitBranch: thread.gitInfo.branch } : {}),
@@ -83,7 +85,7 @@ export class CodexAgent implements AgentProvider {
   private models: ModelOption[] | null = null;
   private readonly skills = new Map<string, Promise<CodexSkill[]>>();
   private watcher: FSWatcher | null = null;
-  private debounce: ReturnType<typeof setTimeout> | null = null;
+  private watchTimer: ReturnType<typeof setTimeout> | null = null;
   /** 每次失效 +1；进行中的列表请求返回时如果代数已变，就不写缓存。 */
   private generation = 0;
 
@@ -398,20 +400,29 @@ export class CodexAgent implements AgentProvider {
     return [status.path ?? "codex", "resume", sessionId];
   }
 
-  private invalidate(projectPaths: string[] = []) {
+  private invalidate(projectPaths: string[] = [], codexThreadIds?: string[]) {
     this.generation++;
     this.cache = null;
     this.loading = null;
-    this.events.indexChanged(projectPaths);
+    this.events.indexChanged(projectPaths, codexThreadIds);
   }
 
   startWatching() {
     if (this.watcher) return;
     try {
+      const changed = new Set<string>();
       this.watcher = watch(join(CODEX_HOME, "sessions"), { recursive: true }, (_event, filename) => {
         if (filename && !filename.endsWith(".jsonl")) return;
-        if (this.debounce) clearTimeout(this.debounce);
-        this.debounce = setTimeout(() => this.invalidate(), 800);
+        const threadId = filename && codexThreadIdFromPath(filename);
+        if (threadId) changed.add(threadId);
+        // 持续输出时也要送达，不能每次写入都把刷新推到下一轮。
+        if (this.watchTimer) return;
+        this.watchTimer = setTimeout(() => {
+          this.watchTimer = null;
+          const ids = [...changed];
+          changed.clear();
+          this.invalidate([], ids);
+        }, HISTORY_CHANGE_WINDOW_MS);
       });
     } catch {
       // 没用过 codex 时目录不存在
@@ -591,6 +602,7 @@ export class CodexAgent implements AgentProvider {
   dispose() {
     for (const session of this.sessions.values()) session.close();
     this.sessions.clear();
+    if (this.watchTimer) clearTimeout(this.watchTimer);
     this.watcher?.close();
     this.client.dispose();
   }

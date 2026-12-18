@@ -22,6 +22,7 @@ import {
 } from "../rowProjectorBase.js";
 import type { FileInput, ImageInput } from "../../../shared/types.js";
 
+import { codexImageRequest } from "./codexHistory.js";
 import { codexImage, withoutGeneratedImages } from "./codexImage.js";
 import { readAsyncQuestions } from "../../../shared/codexAsyncQuestions.js";
 
@@ -105,17 +106,18 @@ export function parseUnifiedDiff(diff: string, kind: string): { hunks: Hunk[]; a
 
 function userInputParts(content: unknown): { text: string; attachments: UserAttachment[] } {
   if (!Array.isArray(content)) return { text: "", attachments: [] };
+  const imageCount = content.filter(part => isRecord(part) && (part.type === "image" || part.type === "localImage")).length;
   const parts: string[] = [];
   const attachments: UserAttachment[] = [];
   for (const part of content) {
     if (!isRecord(part)) continue;
-    if (part.type === "text" && typeof part.text === "string") parts.push(part.text);
+    if (part.type === "text" && typeof part.text === "string") parts.push(codexImageRequest(part.text, imageCount) ?? part.text);
     else if (part.type === "image" && typeof part.url === "string") {
       attachments.push({ ref: part.url, fileName: "图片", mime: /^data:([^;,]+)/.exec(part.url)?.[1] ?? "image/*", bytes: 0 });
     } else if (part.type === "localImage" && typeof part.path === "string") {
       const image = localImageAttachment(part.path);
       if (image) attachments.push(image);
-      else parts.push(`[图片 ${part.path}]`);
+      else parts.push(`[图片不可用：${part.path.split(/[\\/]/).at(-1)}]`);
     } else if (part.type === "mention") {
       if (typeof part.name === "string") parts.push(`@${part.name}`);
     } else if (part.type === "skill" && typeof part.name === "string") {
@@ -532,7 +534,13 @@ export class CodexRowProjector extends RowProjectorBase {
 
 export function projectCodexTurns(turns: readonly CodexTurn[]): CodexRowProjector {
   const projector = new CodexRowProjector();
-  for (const turn of turns) projector.consumeTurn(turn);
+  for (const turn of turns) {
+    // 独立 app-server 把其他进程尚未结束的末轮也报告为 interrupted。
+    // 只对明确缺少两项结束信息的历史快照暂缓定性，实时停止事件仍直接生效。
+    const pending = turn === turns.at(-1) && turn.status === "interrupted" && !turn.error
+      && turn.startedAt != null && turn.completedAt === null && turn.durationMs === null;
+    projector.consumeTurn(pending ? { ...turn, status: "inProgress" } : turn);
+  }
   projector.drain();
   return projector;
 }

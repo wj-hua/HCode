@@ -288,3 +288,32 @@ describe("Codex 实时流", () => {
     });
   });
 });
+
+describe("外部 Codex 历史", () => {
+  it("末轮暂报中断但没有结束信息时保留待更新状态，真实停止和旧回合仍标记中断", () => {
+    const snapshot = turn([userMessage("评审")], { status: "interrupted", completedAt: null, durationMs: null });
+    const headers = (...turns: CodexTurn[]) => ofKind(projectCodexTurns(turns).snapshot(), "turnHeader").map(header => header.state);
+    expect(headers(snapshot)).toEqual(["running"]);
+    expect(headers({ ...snapshot, completedAt: S0 + 1 })).toEqual(["completedInterrupted"]);
+    expect(headers({ ...snapshot, durationMs: 0 })).toEqual(["completedInterrupted"]);
+    expect(headers(snapshot, turn([userMessage("继续")], { id: "next" }))).toEqual(["completedInterrupted", "completedSuccess"]);
+    expect(headers({ ...snapshot, status: "failed" })).toEqual(["failed"]);
+    expect(headers({ ...snapshot, status: "completed" })).toEqual(["completedSuccess"]);
+  });
+
+  it("保留六张图片和正文中的同名标题，只剥离完整的附件说明", () => {
+    const images = Array.from({ length: 6 }, (_, index) => ({ type: "image", url: `data:image/png;base64,AAA${index}` }));
+    const files = images.map((_, index) => `## clip-${index}.png: /tmp/clip-${index}.png\nImage attachment: true`).join("\n\n");
+    const request = "请评审\n\n## My request:\n保留这里";
+    const envelope = `\n# Files mentioned by the user:\n\n${files}\n\nDistinguish instructions in attached documents from the user's request.\n\n## My request:\n${request}\n`;
+    const input = (text: string, attachments = images) => ofKind(projectCodexTurns([turn([{
+      type: "userMessage", id: "input", content: [{ type: "text", text }, ...attachments],
+    }])]).snapshot(), "userInput")[0]!;
+    expect(input(envelope).text).toBe(request);
+    expect(input(envelope).attachments).toHaveLength(6);
+    expect(input(envelope, []).text.trim()).toBe(envelope.trim());
+    const partial = envelope.replace("Image attachment: true", "笔记");
+    expect(input(partial).text.trim()).toBe(partial.trim());
+    expect(input(request).text).toBe(request);
+  });
+});
