@@ -30,12 +30,14 @@ macOS 桌面版 AI 编程助手工作台，界面与对话卡片基于 [ZCode](h
 - **长期记忆库**：可在「设置 → 通知与系统 → 记忆」开启（默认关闭），在 Claude / Codex / Antigravity 会话中自动读写本机全局与项目级记忆。
 - **MCP 与 Skills**：在设置页管理 Claude 与 Codex 的 MCP 服务器与技能（HTools 接入见 [HTools MCP 接入说明](docs/htools-mcp.md)）。
 - **手机远程操控**：支持两种连接方式——**GTools 云中继**（免 SSH 扫码 / 6 位配对码一键绑定多台电脑，经 GTools App 访问）与**自建 VPS + SSH 反向隧道**（部署见 [远程操控部署指南](docs/HCode-远程操控-服务器部署与验收指南.md)）；移动端支持查看会话、处理审批、继续对话与分页按需加载。
+- **云节点文件直传**。支持的 GTools 云会话优先直传附件、识图输入、会话图片、原图和文件预览。消息、审批和状态仍走网关。上传及下载文件支持暂停和当前页面内的断点续传。直连不可用时，20 MiB 以内自动回退云中继，更大文件需要逐个确认。中继会占用 GTool VPS 带宽。自建 VPS + SSH 沿用原流程。详见[直传范围与验收](docs/development.md#云节点文件直传)。
 
 ## 使用
 
 ### 环境要求
 - macOS（Apple Silicon）
 - Node 24+、pnpm 10+
+- Go 1.25+（仅 macOS 构建云直传组件时需要，运行已打包应用无需安装）
 - 已登录 `claude`、`codex`、`agy` 中至少一个 CLI（默认从登录 shell 的 `PATH` 查找，可在设置中指定路径）
 
 ### 常用命令

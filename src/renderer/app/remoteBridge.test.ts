@@ -342,3 +342,25 @@ it("手动刷新按快照序号合并期间事件，失败不清除待审批并�
   events.send("chat:rows", { sessionKey: "session", ops: [{ op: "after-failure" }] }, 5);
   expect(rows).toHaveBeenLastCalledWith({ sessionKey: "session", ops: [{ op: "after-failure" }] });
 });
+
+describe("云直传能力", () => {
+  it("旧主机没有能力时不另行探测或请求直传", async () => {
+    await bridge.connect();
+    expect(bridge.directFiles).toBeUndefined();
+    await expect(bridge.directRequest({ action: "prepare" })).rejects.toThrow("不支持直传");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("只有已登录节点返回能力后才接受协商，登出终止原有队列", async () => {
+    const directFiles = { nodeId: "test", nodeName: "Mac" };
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: true, result: [], directFiles }));
+    await bridge.connect();
+    const signal = bridge.directSignal;
+    expect(bridge.directFiles).toEqual(directFiles);
+    await bridge.directRequest({ action: "prepare" });
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe("api/direct");
+    bridge.disconnect();
+    expect(signal.aborted).toBe(true);
+    expect(bridge.directFiles).toBeUndefined();
+  });
+});

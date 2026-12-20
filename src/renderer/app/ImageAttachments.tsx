@@ -1,4 +1,5 @@
 // 图片附件缩略图：输入框里待发送的图片、用户气泡里已发送的图片共用。点击放大复用 ZCode 的图片预览。
+import { SessionImage } from "@app/remote/SessionImage";
 import { XIcon } from "lucide-react";
 import { useState } from "react";
 import { ImagePreviewDialog } from "@/components/ai-elements/image-preview-dialog.js";
@@ -30,7 +31,7 @@ export function ImageAttachments({
             onClick={() => setPreviewIndex(index)}
             className="block size-16 cursor-zoom-in overflow-hidden rounded-lg border border-border bg-background"
           >
-            <img src={image.src.startsWith(REMOTE_MEDIA_PATH) ? `${image.src}?thumbnail=1` : image.src} alt={image.name} loading="lazy" decoding="async" className="size-full object-cover" />
+            <SessionImage src={image.src.startsWith(REMOTE_MEDIA_PATH) ? `${image.src}?thumbnail=1` : image.src} alt={image.name} loading="lazy" decoding="async" className="size-full object-cover" />
           </button>
           {onRemove ? (
             // 触屏没有悬停，移除按钮常显（照 ZCode 附件的 [@media(hover:none)]）；外层留出更大的点击区域。

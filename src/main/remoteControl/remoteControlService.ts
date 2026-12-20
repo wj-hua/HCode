@@ -8,14 +8,18 @@ import { extname, join, normalize, sep } from "node:path";
 import type { EventChannel, EventMap, InvokeChannel } from "../../shared/ipc.js";
 import type { CloudPairingState, NotificationFeedEvent, RemoteControlStatus, RemoteSessionSnapshot } from "../../shared/remoteControl.js";
 import type { ChatStateEvent, ChatRowsEvent, ConversationRow, PermissionRequestEvent, RemoteControlSettings, SessionLoadResult, Settings } from "../../shared/types.js";
+import { AUTO_RELAY_LIMIT, BLOCK_PATH, DIRECT_BLOCK, HASH_SIZE } from "../../shared/directTransfer.js";
 import { REMOTE_MEDIA_PATH } from "../../shared/remoteControl.js";
 import type { CloudCredentialStore } from "./cloudCredentialStore.js";
+import { SessionResources } from "./sessionResources.js";
+import { DirectFiles, directCapability } from "./directFiles.js";
 import { CloudPairingManager, CloudRelayTunnel, normalizeGatewayOrigin } from "./cloudTunnel.js";
 import { RemoteMedia, RemoteMediaNotFound, REMOTE_IMAGE_HEADERS, type RemoteImage, type RemoteMediaSource } from "./remoteMedia.js";
 import { remoteHistoryPage } from "./historyPage.js";
 import { RemoteEventClients } from "./eventClients.js";
 import { RemoteToolDetails } from "./remoteToolDetails.js";
 import { RemoteReferenceNotFound } from "./signedReference.js";
+import { previewShell } from "./previewShell.js";
 import { HTML_RESOURCE_PATH, RemoteHtmlPreview } from "./remoteHtmlPreview.js";
 import { invokeRemoteFile, isRemoteFileChannel } from "./filePreview.js";
 import { compress, isCompressible, negotiateEncoding, type ContentEncoding } from "./httpCompression.js";
@@ -54,6 +58,7 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 export interface RemoteControlDeps {
+  directBinary?: string;
   config(): RemoteControlSettings;
   tokens: RemoteTokenStore;
   /** 通知事件流的订阅令牌；只能读事件摘要，不能登录或调用 invoke。 */
@@ -93,6 +98,8 @@ export class RemoteControlService {
   private port = 0;
   private status: RemoteControlStatus = { state: "off", clients: 0, notificationSubscribers: 0, tunnel: { state: "off" } };
   private readonly tunnel: ReverseTunnel;
+  private directFiles?: DirectFiles;
+  private resources?: SessionResources;
   private readonly cloudTunnel: CloudRelayTunnel;
   private readonly cloudPairing: CloudPairingManager;
   private seq = 0;
@@ -132,9 +139,15 @@ export class RemoteControlService {
     });
     this.cloudTunnel = new CloudRelayTunnel(
       (tunnel) => {
+        if (tunnel.state === "off") this.stopDirect();
+        else if (tunnel.state !== "connected") {
+          this.directFiles?.suspend();
+          this.resources?.revoke();
+        }
         if (deps.config().mode === "cloud") this.setStatus({ tunnel });
       },
       () => {
+        this.stopDirect();
         this.deps.cloudCredentials?.clear();
         this.deps.onCloudUnbound?.();
         this.refreshCloudStatus();
@@ -170,6 +183,7 @@ export class RemoteControlService {
   regenerateToken(): string {
     const token = this.deps.tokens.regenerate();
     this.deps.sessions.clear();
+    this.stopDirect();
     this.disconnectClients();
     return token;
   }
@@ -376,7 +390,11 @@ export class RemoteControlService {
     if (req.method === "POST" && pathname === "/api/login") return this.login(req, res);
     if (req.method === "POST" && pathname === "/api/logout") {
       const sid = sessionCookie(req);
-      if (sid) this.deps.sessions.revoke(sid);
+      if (sid) {
+        this.deps.sessions.revoke(sid);
+        this.directFiles?.revoke(sid);
+        this.resources?.revoke(sid);
+      }
       res.setHeader("Set-Cookie", `${COOKIE}=; HttpOnly; SameSite=Strict; Path=${cookiePath(req)}; Max-Age=0`);
       return sendJson(res, 200, { ok: true });
     }
@@ -387,7 +405,14 @@ export class RemoteControlService {
       const primary = sessionCookie(req);
       const session = primary ?? this.html.assetSession(resource);
       if (!session || !this.deps.sessions.isValid(session)) throw new HttpError(401, "预览登录已过期");
-      const result = await this.html.read(resource, req.method, session, !primary);
+      const cloud = primary && req.method === "GET" && this.capability(req);
+      const query = new URL(req.url!, "http://localhost").searchParams;
+      const shell = cloud && query.has("__hc_frame");
+      // 沙箱不携带网关 Cookie。父页面代取时仍须逐项验证租约和已声明的依赖。
+      const page = cloud && query.has("__hc_asset")
+        ? await this.html.readDirect(resource, session)
+        : await this.html.read(resource, shell ? "HEAD" : req.method, session, !primary);
+      const result = shell && page.ok ? previewShell(page) : page;
       res.setHeader("X-Frame-Options", "SAMEORIGIN");
       res.writeHead(result.status, Object.fromEntries(result.headers));
       res.end(Buffer.from(await result.arrayBuffer()));
@@ -396,6 +421,10 @@ export class RemoteControlService {
     if (!this.authorized(req)) throw new HttpError(401, "需要登录");
     if (pathname.startsWith(`/${REMOTE_MEDIA_PATH}`)) return this.serveMedia(req, res, pathname);
     if (req.method === "GET" && pathname === "/api/events") return this.openEvents(req, res);
+    const isBlock = pathname === "/" + BLOCK_PATH;
+    if (req.method === "POST" && (pathname === "/api/direct" || isBlock) && this.deps.config().mode === "cloud") {
+      return this.direct(req, res, isBlock);
+    }
     if (req.method === "POST" && pathname === "/api/invoke") return this.invoke(req, res);
     throw new HttpError(404, "Not found");
   }
@@ -438,13 +467,78 @@ export class RemoteControlService {
     this.clients.open(req, res, { seq: this.seq, permissions: [...this.permissions.values()] });
   }
 
+  private stopDirect() {
+    this.directFiles?.close();
+    this.directFiles = undefined;
+    this.resources?.close();
+    this.resources = undefined;
+  }
+
+  private capability(req: IncomingMessage) {
+    const config = this.deps.config();
+    if (config.mode !== "cloud") return;
+    return directCapability(config, this.cloudTunnel.ownsRequest(req.headers, config.cloudNodeId), this.deps.directBinary);
+  }
+
+  /** 云网关先验证节点归属，本机再检查云隧道来源、登录和单文件授权。 */
+  private async direct(req: IncomingMessage, res: ServerResponse, isBlock: boolean) {
+    requireRemoteHeader(req);
+    const capability = this.capability(req);
+    if (!capability || !this.deps.directBinary) throw new HttpError(404, "Not found");
+    const body = isBlock ? await readBody(req, DIRECT_BLOCK + HASH_SIZE) : await readJson(req, 64 * 1024) as Record<string, unknown>;
+    const sid = sessionCookie(req)!;
+    if (!this.capability(req) || !this.deps.sessions.isValid(sid)) throw new HttpError(401, "请重新登录");
+    const valid = (owner: { nodeId: string; sid: string }) => {
+      const config = this.deps.config();
+      return config.enabled && config.mode === "cloud" && config.cloudNodeId === owner.nodeId &&
+        this.deps.sessions.isValid(owner.sid);
+    };
+    try {
+      const owner = { nodeId: capability.nodeId, sid };
+      if (!Buffer.isBuffer(body) && (body.action === "resources" || body.action === "renewResources")) {
+        this.resources ??= new SessionResources({
+          dispatch: (channel, args, session) => this.dispatch(channel, args, session),
+          resource: (command, session) => this.readSessionAsset(command, session),
+        }, valid);
+        const result = await this.resources.request(owner, body, this.deps.directBinary);
+        return sendJson(res, 200, { ok: true, result });
+      }
+      this.directFiles ??= new DirectFiles(this.deps.policy, valid);
+      if (Buffer.isBuffer(body)) {
+        const offset = req.headers["x-hcode-offset"];
+        if (typeof offset !== "string" || !/^\d+$/.test(offset)) throw new Error("无效的文件偏移量");
+        const block = await this.directFiles.block(owner, {
+          id: req.headers["x-hcode-file"], relayId: req.headers["x-hcode-relay"], offset: Number(offset), data: body,
+        });
+        if (!(block instanceof Uint8Array)) return sendJson(res, 200, { ok: true, result: block });
+        res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": block.length, "Cache-Control": "no-store" });
+        res.end(block);
+        return;
+      }
+      const result = await this.directFiles.request(owner, body, this.deps.directBinary);
+      sendJson(res, 200, { ok: true, result });
+    } catch (error) {
+      const message = error instanceof Error && !("code" in error) ? error.message : "无法访问文件，请检查存储和权限";
+      sendJson(res, 400, { ok: false, error: message });
+    }
+  }
+
   private async invoke(req: IncomingMessage, res: ServerResponse) {
     requireRemoteHeader(req);
-    const body = await readJson(req, MAX_INVOKE_BYTES) as { channel?: unknown; args?: unknown };
+    const body = await readJson(req, MAX_INVOKE_BYTES) as { channel?: unknown; args?: unknown; imageRef?: unknown };
     const channel = typeof body.channel === "string" ? body.channel : "";
     const args = Array.isArray(body.args) ? body.args : [];
     try {
-      await sendCompressedJson(req, res, { ok: true, result: await this.dispatch(channel, args, sessionCookie(req)!) });
+      const sid = sessionCookie(req)!;
+      if (body.imageRef !== undefined) {
+        const capability = this.capability(req);
+        if (!capability || !this.resources || !args[0] || typeof args[0] !== "object") throw new HttpError(403, "图片引用不可用");
+        const images = this.resources.images.take({ nodeId: capability.nodeId, sid }, body.imageRef, channel, args[0]);
+        args[0] = { ...args[0], images };
+      }
+      const result = await this.dispatch(channel, args, sid);
+      const directFiles = channel === "chat:live" ? this.capability(req) : undefined;
+      await sendCompressedJson(req, res, { ok: true, result, directFiles });
     } catch (error) {
       if (error instanceof HttpError) throw error;
       sendJson(res, 200, { ok: false, error: error instanceof Error ? error.message : String(error) });
@@ -534,28 +628,43 @@ export class RemoteControlService {
     return (await this.deps.invoke("sessions:load", [source.ref]) as SessionLoadResult).rows;
   }
 
+  /** 和 HTTP 路径复用同一套签名、来源、文件版本和 HTML 资源授权。 */
+  private async readSessionAsset(command: Record<string, unknown>, sid: string) {
+    if (typeof command.ref !== "string") throw new Error("资源引用无效");
+    if (command.op === "media") {
+      const image = await this.readImage(command.ref, command.thumbnail === true);
+      return { bytes: image.body, type: image.type };
+    }
+    const response = await this.html.readDirect(command.ref, sid);
+    if (response.status === 404) throw new RemoteReferenceNotFound("页面资源已失效，请刷新预览");
+    if (!response.ok) throw new Error("无权读取页面资源或格式不支持");
+    return { bytes: new Uint8Array(await response.arrayBuffer()), type: response.headers.get("content-type")! };
+  }
+
+  private async readImage(token: string, thumbnail: boolean) {
+    const original = await this.media.read(token);
+    if (!thumbnail) return original;
+    const small = this.deps.thumbnail?.(original);
+    if (original.fileBacked && (!small || small === original)) throw new HttpError(415, "该格式无法生成缩略图");
+    return small ? { ...small, fileBacked: original.fileBacked } : original;
+  }
+
   private async serveMedia(req: IncomingMessage, res: ServerResponse, pathname: string) {
     if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "Method not allowed");
     let image: RemoteImage;
-    try { image = await this.media.read(pathname.slice(REMOTE_MEDIA_PATH.length + 1)); }
+    const thumbnail = new URL(req.url!, "http://localhost").searchParams.has("thumbnail");
+    try { image = await this.readImage(pathname.slice(REMOTE_MEDIA_PATH.length + 1), thumbnail); }
     catch (error) {
-      if (error instanceof RemoteReferenceNotFound) {
+      if (error instanceof RemoteReferenceNotFound || error instanceof HttpError) {
         res.setHeader("X-HCode-Media-Error", encodeURIComponent(error.message));
         throw new HttpError(error.status, error.message);
       }
       throw error;
     }
-    const thumbnail = new URL(req.url!, "http://localhost").searchParams.has("thumbnail");
-    const fileBacked = image.fileBacked;
-    if (thumbnail) {
-      const small = this.deps.thumbnail?.(image);
-      if (fileBacked && (!small || small === image)) {
-        const message = "该格式无法生成缩略图";
-        res.setHeader("X-HCode-Media-Error", encodeURIComponent(message));
-        throw new HttpError(415, message);
-      }
-      image = small ?? image;
+    if (this.capability(req) && new URL(req.url!, "http://localhost").searchParams.has("bounded") && image.body.length > AUTO_RELAY_LIMIT) {
+      throw new HttpError(413, "超出自动中继上限，请使用文件下载");
     }
+    const fileBacked = image.fileBacked;
     res.writeHead(200, { ...REMOTE_IMAGE_HEADERS, ...(fileBacked ? { "Cache-Control": "private, no-cache" } : {}), "Content-Type": image.type, "Content-Length": image.body.length });
     res.end(req.method === "HEAD" ? undefined : image.body);
   }
@@ -627,7 +736,7 @@ function requireRemoteHeader(req: IncomingMessage) {
   if (req.headers["x-hcode-remote"] !== "1") throw new HttpError(403, "缺少请求头");
 }
 
-async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
+async function readBody(req: IncomingMessage, limit: number) {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req as AsyncIterable<Buffer>) {
@@ -635,8 +744,13 @@ async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
     if (size > limit) throw new HttpError(413, "请求过大");
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
+  const body = await readBody(req, limit);
   try {
-    const value: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const value: unknown = JSON.parse(body.toString("utf8"));
     if (!value || typeof value !== "object") throw new Error();
     return value;
   } catch {
