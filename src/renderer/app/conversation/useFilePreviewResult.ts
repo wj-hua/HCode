@@ -13,7 +13,7 @@ type FileResult =
   | { kind: "remoteImage"; url: string }
   | { kind: "paged"; page: import("@hcode/shared/remoteControl").RemoteTextPage }
   | { kind: "missing"; candidates: string[] }
-  | { kind: "notice"; notice: string };
+  | { kind: "notice"; notice: string; directory?: boolean };
 
 export function useFilePreviewResult(path: string | undefined, workspacePath: string | undefined,
   relative: string | undefined, imageType: string | null, showsHtmlPage: boolean, canToggleHtml: boolean, revision: number) {
@@ -37,7 +37,7 @@ export function useFilePreviewResult(path: string | undefined, workspacePath: st
         const paths = search ? await hcode.invoke("fs:listProjectFiles", workspacePath, relative) : [];
         return { kind: "missing", candidates: paths.filter(candidate => candidate.endsWith("/" + relative)) };
       }
-      if (info.isDirectory) return { kind: "notice", notice: "这是一个文件夹，请在 Finder 中查看。" };
+      if (info.isDirectory) return { kind: "notice", directory: true, notice: "这是一个文件夹，请在 Finder 中查看。" };
       if (showsHtmlPage) return { kind: "html" };
       if (isPdfPreviewPath(path)) {
         if (remoteBridge) return { kind: "notice", notice: "请在电脑端 HCode 中预览 PDF。" };

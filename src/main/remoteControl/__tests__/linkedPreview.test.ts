@@ -33,12 +33,19 @@ it("允许实际 Git 工作树中的会话产物，拒绝其他仓库、未引�
     await expect(service.create([entry, project, { ...proof, rowId: 2 }], "owner")).rejects.toThrow();
     const lease = await service.create([entry, project, proof], "owner");
     const page = lease.url.slice(HTML_RESOURCE_PATH.length);
+    expect((await service.readDirect(page, "foreign")).ok).toBe(false);
+    expect((await service.readDirect(page.replace("index.html", "preview.png"), "owner")).ok).toBe(false);
+    expect((await service.readDirect(page, "owner")).status).toBe(200);
     expect((await service.read(page, "GET", "owner", false)).status).toBe(200);
     const asset = page.replace("index.html", "preview.png");
     expect(service.assetSession(asset)).toBe("owner");
+    expect(await (await service.readDirect(asset, "owner")).text()).toBe("published");
+    expect((await service.readDirect(asset, "foreign")).ok).toBe(false);
+    expect((await service.readDirect(page.replace("index.html", "private.js"), "owner")).status).toBe(403);
     expect((await service.read(asset, "GET", "owner", true)).status).toBe(200);
     expect((await service.read(page.replace("index.html", "private.js"), "GET", "owner", false)).status).toBe(403);
     service.release(lease.id, "owner");
     expect(service.assetSession(asset)).toBeUndefined();
+    expect((await service.readDirect(asset, "owner")).ok).toBe(false);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

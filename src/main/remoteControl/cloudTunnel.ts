@@ -1,5 +1,6 @@
 // GTools 云中继 WSS 反向隧道与配对状态机。
 // 使用 Node 24 / Electron 内置 WebSocket 与 http.request，不引入额外依赖，不改动原有 SSH 隧道。
+import { randomUUID } from "node:crypto";
 import { request as httpRequest, type ClientRequest } from "node:http";
 import { hostname, networkInterfaces } from "node:os";
 import type { CloudPairingState, NotificationFeedEvent, TunnelStatus } from "../../shared/remoteControl.js";
@@ -94,6 +95,14 @@ export class CloudRelayTunnel {
   private recoveryTimer: NodeJS.Timeout | null = null;
   private stopping = false;
   private ready = false;
+  private proof?: string;
+
+  /** 本机临时凭据只由已就绪的云隧道注入，反向 SSH 或网页伪造的转发头不能启用直传。 */
+  ownsRequest(headers: import("node:http").IncomingHttpHeaders, nodeId?: string) {
+    return this.ready && this.status.state === "connected" && this.config?.nodeId === nodeId &&
+      !!this.proof && headers["x-hcode-cloud-proof"] === this.proof &&
+      headers["x-forwarded-prefix"] === "/n/" + nodeId && headers["x-forwarded-proto"] === "https";
+  }
   private readonly activeRequests = new Map<number, ClientRequest>();
 
   constructor(
@@ -258,6 +267,7 @@ export class CloudRelayTunnel {
 
     const kind = message.t;
     if (kind === "ready") {
+      this.proof = randomUUID();
       this.ready = true;
       if (this.connectTimer) clearTimeout(this.connectTimer);
       this.connectTimer = null;
@@ -320,6 +330,8 @@ export class CloudRelayTunnel {
       }
     }
 
+    delete headers["x-hcode-cloud-proof"];
+    if (this.ready && this.proof) headers["x-hcode-cloud-proof"] = this.proof;
     const req = httpRequest(
       {
         host: "127.0.0.1",

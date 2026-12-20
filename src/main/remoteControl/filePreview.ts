@@ -30,10 +30,15 @@ async function existingPath(path: string): Promise<string | null> {
 
 /** 每次读取重新核对真实路径；目录移除、路径穿越或符号链接都不能借用项目白名单。 */
 export async function allowedFile(path: unknown, projectPaths: string[]): Promise<string | null> {
+  return projectFile(path, [...projectPaths, tmpdir(), "/tmp"]);
+}
+
+/** 按调用方指定的根校验真实路径，直传下载不继承普通预览的临时目录权限。 */
+export async function projectFile(path: unknown, projectPaths: string[]): Promise<string | null> {
   if (typeof path !== "string" || !isAbsolute(path) || path.includes("\0")) throw new Error("文件预览需要有效的绝对路径");
   const file = await existingPath(path);
   if (!file) return null;
-  const roots = await Promise.all([...new Set([...projectPaths, tmpdir(), "/tmp"])].map(existingPath));
+  const roots = await Promise.all([...new Set(projectPaths)].map(existingPath));
   if (!roots.some(root => root !== null && isWithin(root, file))) throw new Error("文件超出远程预览范围，仅支持已添加项目和系统临时目录");
   return file;
 }

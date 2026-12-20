@@ -622,6 +622,9 @@ async function bootstrap() {
   const remoteNotificationTokens = new RemoteTokenStore(app.getPath("userData"), "remote-notification-token");
   const cloudCredentials = new SafeStorageCloudCredentialStore(app.getPath("userData"));
   remote = new RemoteControlService({
+    directBinary: process.platform === "darwin"
+      ? join(app.getAppPath().replace(/app\.asar$/, "app.asar.unpacked"), "out/native/hcode-direct")
+      : undefined,
     config: () => store.settings.remoteControl,
     tokens: remoteTokens,
     notificationTokens: remoteNotificationTokens,

@@ -1,4 +1,5 @@
 // Codex 生成图片作为正文展示。同轮原图共用预览器，修改和重试仅填入所属会话草稿。
+import { SessionImage } from "@app/remote/SessionImage";
 import type { AssistantTextRow, ConversationRow } from "@zcode/shared/zcode-protocol-v4";
 import { CopyIcon, DownloadIcon, FolderOpenIcon, ImageOffIcon, PencilIcon } from "lucide-react";
 import { useRef, useState } from "react";
@@ -94,7 +95,7 @@ export function GeneratedImage({ row, turnRows, composerViewId }: GeneratedImage
     <figure className="group/image relative w-fit max-w-full">
       <button type="button" className="block max-w-full cursor-zoom-in overflow-hidden rounded-xl border border-border focus-visible:ring-2 focus-visible:ring-ring"
         aria-label={`放大查看生成图片，第 ${index + 1} 张，共 ${items.length} 张`} onClick={() => setPreview(true)}>
-        <img ref={image} src={active.src} alt={active.alt} loading="lazy" decoding="async"
+        <SessionImage ref={image} src={active.src} alt={active.alt} loading="lazy" decoding="async"
           className="block max-h-[65vh] max-w-full object-contain" onError={() => setFailedSource(active.src)} />
       </button>
       <figcaption className="mt-1 flex flex-wrap items-center gap-1 text-foreground-subtle opacity-0 motion-safe:transition-opacity group-hover/image:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">

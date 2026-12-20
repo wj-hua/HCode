@@ -10,7 +10,7 @@ import {
   ShieldOffIcon,
   SquareIcon,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AGENT_KINDS, AGENTS, type PermissionModeOption } from "@hcode/shared/agents";
 import { agyModelDisplayLabel } from "@hcode/shared/agyModels";
 import type { AgentKind, FileInput, ImageInput, SlashCommandOption } from "@hcode/shared/types";
@@ -32,6 +32,10 @@ import { ImageAttachments } from "../ImageAttachments";
 import { FileAttachments, type FileUploadItem } from "../FileAttachments";
 import { hcode, isRemote, remoteBridge } from "../bridge";
 import { useNarrowRemote } from "../remote/useNarrowRemote";
+import { preferCloudUpload } from "../remote/sessionClient";
+import { useDirectFiles } from "../remote/useDirectFiles";
+import { DirectUploadQueue } from "../remote/DirectTransferCard";
+import { DirectTransferChannelControl, type DirectUploadChannel } from "../remote/DirectTransferChannelControl";
 import { Button } from "@/components/ui/button.js";
 import {
   DropdownMenu,
@@ -150,6 +154,23 @@ export function Composer({
   const [text, setText] = useState(() => drafts.get(conversation.viewId) ?? loadDraft(persistedKey).text);
   const [images, setImages] = useState<ImageInput[]>(() => imageDrafts.get(conversation.viewId) ?? []);
   const [files, setFiles] = useState<FileInput[]>(() => fileDrafts.get(conversation.viewId) ?? loadDraft(persistedKey).files);
+  // 云端直传可用时默认走直连优先通道；用户显式切换后才改走原普通云上传。
+  const [uploadChannel, setUploadChannel] = useState<DirectUploadChannel>("direct");
+  const handleDirectReady = useCallback((file: FileInput) => {
+    setFiles((current) => [...current, file]);
+  }, []);
+  const directScope = useMemo(
+    () => ({
+      viewId: conversation.viewId,
+      projectPath: conversation.projectPath || undefined,
+      sessionKey: conversation.sessionKey,
+    }),
+    [conversation.viewId, conversation.projectPath, conversation.sessionKey],
+  );
+  const directFiles = useDirectFiles(directScope, handleDirectReady);
+  const directBlockingItems = directFiles.enabled
+    ? directFiles.items.filter((item) => item.phase !== "ready")
+    : [];
   const [adding, setAdding] = useState(0);
   // 正在暂存或暂存失败的附件；File 留着用于重试，控制器用于取消
   const [uploads, setUploads] = useState<(FileUploadItem & { file: File })[]>([]);
@@ -173,7 +194,7 @@ export function Composer({
   const historyIndexRef = useRef<number | null>(null);
   const caretToEndRef = useRef(false);
   const running = conversation.runState === "running" || conversation.runState === "awaitingApproval";
-  const prediction = usePromptSuggestion(conversation, text, conversation.runState === 'idle' && !conversation.loading && !conversation.compareId && workMode === 'chat' && !activeCollaboration && conversation.queue.length === 0 && !images.length && !files.length && !uploads.length && !adding && !submitting);
+  const prediction = usePromptSuggestion(conversation, text, conversation.runState === 'idle' && !conversation.loading && !conversation.compareId && workMode === 'chat' && !activeCollaboration && conversation.queue.length === 0 && !images.length && !files.length && !uploads.length && directBlockingItems.length === 0 && !adding && !submitting);
   const acceptPrediction = () => {
     if (!prediction.suggestion) return;
     const suggestion = prediction.suggestion;
@@ -359,19 +380,39 @@ export function Composer({
     for (const controller of uploadControllers.current.values()) controller.abort();
   }, []);
 
-  /** 本地文件只传路径；没有路径的文件逐个暂存并显示进度。 */
+  useEffect(() => {
+    setUploadChannel("direct");
+  }, [conversation.viewId]);
+
+  /**
+   * 统一处理选取、拖入与粘贴的文件：本机文件只传路径；云端直传开启且未切普通云上传时，
+   * 在读取正文前将普通文件及 >5MB 大图分流给直传通道（不做 base64），≤5MB 图片保留原有视觉输入。
+   */
   const addFiles = async (selected: readonly File[]) => {
     if (selected.length === 0) return;
     prediction.dismiss();
+    const useDirectChannel = directFiles.enabled && uploadChannel === "direct";
     setAdding((count) => count + 1);
     try {
       const results = await Promise.allSettled(selected.map(async (file) => {
         if (IMAGE_TYPES.includes(file.type)) {
-          if (file.size > MAX_IMAGE_BYTES) throw new Error(`图片超过 5MB：${file.name}`);
-          return { image: await readImage(file) };
+          if (file.size <= MAX_IMAGE_BYTES) {
+            const image = await readImage(file);
+            if (directFiles.enabled && uploadChannel === "cloud") preferCloudUpload(image);
+            return { image };
+          }
+          if (useDirectChannel) {
+            directFiles.add(file);
+            return {};
+          }
+          throw new Error(`图片超过 5MB：${file.name}`);
         }
         const localPath = hcode.getPathForFile(file);
         if (localPath) return { file: { path: localPath, name: file.name || "附件", mimeType: file.type || "application/octet-stream", size: file.size } satisfies FileInput };
+        if (useDirectChannel) {
+          directFiles.add(file);
+          return {};
+        }
         if (file.size > MAX_STAGED_BYTES) throw new Error(`附件超过 20MB：${file.name}`);
         stageFile(file);
         return {};
@@ -432,7 +473,22 @@ export function Composer({
     historyIndexRef.current = null;
   };
 
-  const uploadBlocked = uploads.length > 0;
+  const hasDirectFailed = directBlockingItems.some((item) => item.phase === "failed");
+  const hasDirectConfirmRelay = directBlockingItems.some((item) => item.phase === "confirmRelay");
+  const hasDirectPaused = directBlockingItems.some((item) => item.phase === "paused");
+  const uploadBlocked = uploads.length > 0 || directBlockingItems.length > 0;
+  const blockedSubmitHint = uploads.some((item) => item.error) || hasDirectFailed
+    ? "有附件上传失败，请重试或移除"
+    : hasDirectConfirmRelay
+      ? "有大文件等待确认是否使用云中继，请确认、重试直连或取消"
+      : hasDirectPaused
+        ? "有附件已暂停，请恢复或移除后再发送"
+        : "附件上传完成后才能发送";
+  const attachButtonTooltip = !directFiles.enabled
+    ? "添加附件（图片、视频、文档等；也可以粘贴或拖入）"
+    : uploadChannel === "direct"
+      ? `添加附件（默认直连优先传给 ${directFiles.nodeName || "当前节点"}，断连时 ≤20 MiB 自动中继、超限需确认，≤5 MB 图片保留识图输入；也可粘贴或拖入）`
+      : "添加附件（普通云上传 ≤20 MB，≤5 MB 图片保留识图输入；也可以粘贴或拖入）";
 
   /** 运行中的草稿：Enter 插话进当前回合（不支持时由 store 排队），Tab 明确排到本轮结束后。 */
   const handOffRunningDraft = (mode: "steer" | "queue") => {
@@ -581,6 +637,16 @@ export function Composer({
           if (item) stageFile(item.file, id);
         }}
       />
+      {directFiles.enabled && directFiles.items.length > 0 ? (
+        <DirectUploadQueue
+          items={directFiles.items}
+          nodeName={directFiles.nodeName}
+          onPause={directFiles.pause}
+          onResume={directFiles.resume}
+          onCancel={directFiles.cancel}
+          onConfirmRelay={directFiles.confirmRelay}
+        />
+      ) : null}
       <textarea
         ref={textareaRef}
         value={text}
@@ -746,7 +812,7 @@ export function Composer({
       <div className="composer-toolbar group/toolbar flex flex-wrap items-end gap-3">
         <div className="composer-toolbar-primary flex min-w-0 flex-wrap items-center">
           <div className="composer-toolbar-controls flex min-w-0 flex-wrap items-center gap-1">
-            <ControlHintTooltip title="添加附件（图片、视频、文档等；也可以粘贴或拖入）">
+            <ControlHintTooltip title={attachButtonTooltip}>
               <Button
                 type="button"
                 variant="ghost"
@@ -758,6 +824,15 @@ export function Composer({
                 <PlusIcon className="size-4" />
               </Button>
             </ControlHintTooltip>
+            {directFiles.enabled ? (
+              <DirectTransferChannelControl
+                channel={uploadChannel}
+                nodeName={directFiles.nodeName}
+                narrow={narrow}
+                onChannelChange={setUploadChannel}
+                onCloseAutoFocus={restoreInputFocus}
+              />
+            ) : null}
             {!conversation.compareId && !isRemote ? <WorkModeMenu mode={workMode} onMode={mode => useWorkMode.getState().select(conversation.viewId, mode)} onClose={restoreInputFocus} /> : null}
             {agentDelegation && !conversation.compareId && (conversation.agent === "claude" || conversation.agent === "codex") ? <span className="text-ui-sm text-foreground-subtle" title="普通对话可调用其他 AI（设置 → AI 委派）">委派已开启</span> : null}
             <DropdownMenu>
@@ -848,7 +923,7 @@ export function Composer({
                 </Button>
               </ControlHintTooltip>
             ) : (
-              <ControlHintTooltip title={uploadBlocked ? (uploads.some((item) => item.error) ? "有附件上传失败，请重试或移除" : "附件上传完成后才能发送") : WORK_MODES[workMode].action} shortcut="Enter">
+              <ControlHintTooltip title={uploadBlocked ? blockedSubmitHint : WORK_MODES[workMode].action} shortcut="Enter">
                 <Button
                   type="submit"
                   size={submission.action === "plan" ? "sm" : "icon-md"}

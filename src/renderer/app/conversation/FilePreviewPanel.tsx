@@ -1,4 +1,4 @@
-import { ChevronRightIcon, CopyIcon, EllipsisIcon, ExternalLinkIcon, EyeIcon, FileCode2Icon, FolderOpenIcon, RefreshCwIcon } from "lucide-react";
+import { ChevronRightIcon, CopyIcon, DownloadIcon, EllipsisIcon, ExternalLinkIcon, EyeIcon, FileCode2Icon, FolderOpenIcon, RefreshCwIcon } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { MermaidBlock } from "@/components/ai-elements/mermaid-block.js";
 import { MessageResponse } from "@/components/ai-elements/message.js";
@@ -27,6 +27,9 @@ import { MarkdownImage } from "@/components/ai-elements/markdown-image.js";
 import { PagedTextPreview } from "./PagedTextPreview";
 import { useFilePreviewResult } from "./useFilePreviewResult";
 import { hcode, isRemote } from "../bridge";
+import { useDirectDownload } from "../remote/useDirectFiles";
+import { DirectDownloadBanner } from "../remote/DirectTransferCard";
+import { useNarrowRemote } from "../remote/useNarrowRemote";
 import { errorMessage } from "../store/appStore";
 import { useUiStore } from "../store/uiStore";
 import { useFilePreview } from "./FilePreviewContext";
@@ -58,6 +61,7 @@ function buildBreadcrumb(path: string, workspacePath?: string) {
 
 export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource; onClose: () => void }) {
   const preview = useFilePreview();
+  const narrow = useNarrowRemote();
   const [revision, setRevision] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
   const [markdownViewMode, setMarkdownViewMode] = useState<ViewMode>("preview");
@@ -94,6 +98,10 @@ export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource
 
   const result = useFilePreviewResult(readsFile ? path : undefined, workspacePath, breadcrumb?.relativePath,
     imageType, showsHtmlPage, canToggleHtml, revision);
+  // 仅针对当前预览的真实文件路径接入云端直传下载，不提供任意路径输入。
+  const directDownload = useDirectDownload(path, workspacePath);
+  const isDirectoryNotice = result?.kind === "notice" && result.directory === true;
+  const canDirectDownload = directDownload.enabled && Boolean(path) && result?.kind !== "missing" && !isDirectoryNotice;
 
   const perform = async (channel: "app:showInFinder" | "app:openPath") => {
     if (!path) return;
@@ -115,6 +123,16 @@ export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource
 
   const renderBody = () => {
     if (inlineTooLarge) {
+      if (canDirectDownload && !directDownload.item) {
+        return (
+          <div className="space-y-3 p-4">
+            <p role="status" className="text-ui-sm text-foreground-subtle">工具内容超过 256 KiB 预览上限。{path ? "请用默认应用打开文件。" : "请在工具卡片中查看。"}</p>
+            <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={directDownload.start}>
+              <DownloadIcon className="size-3.5 text-brand" />直传下载到本机
+            </Button>
+          </div>
+        );
+      }
       return <p role="status" className="p-4 text-ui-sm text-foreground-subtle">工具内容超过 256 KiB 预览上限。{path ? "请用默认应用打开文件。" : "请在工具卡片中查看。"}</p>;
     }
     if (patch) {
@@ -144,6 +162,16 @@ export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource
     }
     if (content === undefined) {
       const notice = !readsFile ? "该工具没有可显示的差异。" : result?.kind === "notice" ? result.notice : imageType ? "正在读取图片…" : "正在读取文件…";
+      if (result?.kind === "notice" && canDirectDownload && !directDownload.item) {
+        return (
+          <div className="space-y-3 p-4">
+            <p role="status" className="text-ui-sm text-foreground-subtle">{notice}</p>
+            <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={directDownload.start}>
+              <DownloadIcon className="size-3.5 text-brand" />直传下载到本机
+            </Button>
+          </div>
+        );
+      }
       return <p role="status" className="p-4 text-ui-sm text-foreground-subtle">{notice}</p>;
     }
     if (!content.length) return <p role="status" className="p-4 text-ui-sm text-foreground-subtle">这是一个空文件。</p>;
@@ -203,6 +231,20 @@ export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource
           <FileCode2Icon className="size-3.5" />查看文件
         </Button>
       ) : null}
+      {canDirectDownload && !directDownload.item ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size={narrow ? "icon-sm" : "sm"}
+          title="直连优先下载到本机（直连不可用时可回退云中继）"
+          aria-label="直连优先下载到本机"
+          className="gap-1 text-brand hover:text-brand"
+          onClick={directDownload.start}
+        >
+          <DownloadIcon className="size-3.5" />
+          {narrow ? null : <span>直传下载</span>}
+        </Button>
+      ) : null}
       {readsFile && path ? (
         <Button variant="ghost" size="icon-sm" title="刷新" aria-label="刷新文件预览" onClick={() => setRevision((value) => value + 1)}><RefreshCwIcon /></Button>
       ) : null}
@@ -258,6 +300,16 @@ export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource
   return (
     <SidePanel label="文件预览面板" title={title} onClose={onClose} actions={actions} docked>
       {actionError ? <p role="alert" className="shrink-0 break-words border-b border-border px-4 py-2 text-ui-sm text-destructive">打开失败：{actionError}</p> : null}
+      {directDownload.enabled && directDownload.item ? (
+        <DirectDownloadBanner
+          item={directDownload.item}
+          onPause={directDownload.pause}
+          onResume={directDownload.resume}
+          onCancel={directDownload.cancel}
+          onConfirmRelay={directDownload.confirmRelay}
+          onSave={directDownload.save}
+        />
+      ) : null}
       <div className="min-h-0 flex-1 overflow-auto">{renderBody()}</div>
     </SidePanel>
   );

@@ -128,3 +128,14 @@ it("会话文件损坏时不放行任何旧 Cookie，并能重新登录", async 
   expect(await invokeStatus(second.base, cookie)).toBe(401);
   expect(await invokeStatus(second.base, await login(second.base))).toBe(200);
 });
+
+it.each([undefined, "ssh"] as const)("旧入口 %s 即使伪造转发头也不会获得云能力或直传路由", async mode => {
+  config.mode = mode;
+  const { base } = await launch();
+  const cookie = await login(base);
+  const headers = { ...HEADERS, Cookie: cookie, "X-Forwarded-Prefix": "/n/mac", "X-Forwarded-Proto": "https", "X-HCode-Cloud-Proof": "spoof" };
+  const live = await fetch(base + "/api/invoke", { method: "POST", headers, body: JSON.stringify({ channel: "chat:live", args: [] }) });
+  expect(await live.json()).toEqual({ ok: true, result: [] });
+  const response = await fetch(base + "/api/direct", { method: "POST", headers, body: "{}" });
+  expect(response.status).toBe(404);
+});

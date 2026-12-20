@@ -1,4 +1,5 @@
 // 编辑/重发时才恢复原始图片输入；普通阅读只需要远程缩略图，文件路径保持原契约。
+import { fetchSessionMedia } from "../remote/sessionMedia";
 import type { ConversationRow, FileInput, ImageInput } from "@hcode/shared/types";
 import { REMOTE_MEDIA_PATH } from "@hcode/shared/remoteControl";
 
@@ -26,7 +27,7 @@ export async function restoreImage(ref: string, name: string): Promise<ImageInpu
 }
 
 async function readOriginalImage(ref: string, name: string): Promise<ImageInput> {
-  const response = await fetch(ref, { credentials: "same-origin", signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS) });
+  const response = await fetchSessionMedia(ref, { credentials: "same-origin", signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS) });
   if (!response.ok) throw new Error(`读取原图失败（${response.status}），请重新加载会话`);
   const length = Number(response.headers.get("content-length"));
   if (!Number.isSafeInteger(length) || length <= 0 || length > MAX_IMAGE_BYTES) throw new Error("原图大小无效或超过 20 MiB");

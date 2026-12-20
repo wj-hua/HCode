@@ -1,5 +1,5 @@
 // 登录后签发有期限的页面地址，绑定登录会话；每次取资源时重验项目归属与真实路径。
-import { collectHtmlAssets } from "./htmlAssetReferences.js";
+import { collectHtmlAssets } from "../../shared/htmlAssetReferences.js";
 import { realpath } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { HTML_PREVIEW_SCHEME } from "../../shared/htmlPreview.js";
@@ -8,10 +8,11 @@ import { HtmlPreviewService } from "../htmlPreview.js";
 import { allowedFile } from "./filePreview.js";
 import { insideRoot, linkedArtifactRoot } from "./linkedWorktree.js";
 
-export const HTML_RESOURCE_PATH = "api/html-preview/";
+export { HTML_RESOURCE_PATH } from "../../shared/sessionResources.js";
+import { HTML_RESOURCE_PATH } from "../../shared/sessionResources.js";
 const LEASE_LIFETIME = 30 * 60_000;
 const MAX_LEASES = 64;
-type Lease = { assets: Set<string>; session: string; project: string; expires: number; root: string; entry: string; linked: boolean };
+type Lease = { assets: Set<string>; session: string; project: string; expires: number; root: string; entry: string; resource: string; linked: boolean };
 
 export class RemoteHtmlPreview {
   private readonly pages = new HtmlPreviewService();
@@ -47,7 +48,7 @@ export class RemoteHtmlPreview {
     const root = linkedRoot ?? (inTree ? projectRoot : dirname(file));
     const lease = await this.pages.create(file, root);
     this.leases.set(lease.id, { session, project, root, linked: !!linkedRoot, assets: new Set(),
-      entry: file, expires: Date.now() + LEASE_LIFETIME });
+      entry: file, resource: lease.id + new URL(lease.url).pathname, expires: Date.now() + LEASE_LIFETIME });
     for (const [id, item] of this.leases) {
       if (item.expires <= Date.now() || this.leases.size > MAX_LEASES) this.drop(id);
     }
@@ -60,6 +61,14 @@ export class RemoteHtmlPreview {
 
   clear() { for (const id of this.leases.keys()) this.drop(id); }
   private drop(id: string) { this.pages.release(id); this.leases.delete(id); }
+
+  /** 直连不能把 HTML 许可当作整个项目的通行证，只允许入口及先前声明的静态依赖。 */
+  async readDirect(resource: string, session: string) {
+    const lease = this.leases.get(resource.slice(0, resource.indexOf("/")));
+    const asset = lease?.resource !== resource;
+    if (asset && this.assetSession(resource) !== session) return new Response(null, { status: 403 });
+    return this.read(resource, "GET", session, asset);
+  }
 
   async read(resource: string, method: string, session: string, assetOnly: boolean) {
     const slash = resource.indexOf("/");

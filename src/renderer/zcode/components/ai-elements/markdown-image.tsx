@@ -1,5 +1,6 @@
 "use client";
 
+import { SessionImage } from "@app/remote/SessionImage";
 import type { FileMediaPreview } from "@zcode/shared";
 import { decodeMarkdownArtifactImageSource } from "@zcode/shared";
 import { ImageIcon, ImageOffIcon } from "lucide-react";
@@ -378,7 +379,7 @@ export function MarkdownImage({
             <ImageIcon aria-hidden="true" className="size-6" />
           </span>
         ) : null}
-        <img
+        <SessionImage
           // React 复用同一 img 时，旧资源的异步事件可能命中新 src 的处理器。
           // 按资源重建节点，确保 load/error 只更新触发该事件的图片状态。
           key={`${displaySrc}:${retryVersion}`}

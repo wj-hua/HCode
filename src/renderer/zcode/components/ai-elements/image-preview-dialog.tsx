@@ -1,5 +1,7 @@
 "use client";
 
+import { fetchSessionMedia, sessionMedia } from "@app/remote/sessionMedia";
+import { SessionImage } from "@app/remote/SessionImage";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -110,7 +112,7 @@ async function readBoundedImageBlob(source: string) {
   const controller = new AbortController();
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   try {
-    const response = await fetch(source, { signal: controller.signal });
+    const response = await fetchSessionMedia(source, { signal: controller.signal });
     if (!response.ok || !response.body) throw new ImageDownloadError("download_failed");
     const contentLength = Number(response.headers.get("content-length"));
     if (Number.isFinite(contentLength) && contentLength > MAX_DOWNLOAD_BYTES) {
@@ -458,7 +460,7 @@ export function ImagePreviewDialog({
               onPointerUp={handlePointerEnd}
               ref={previewViewportRef}
             >
-              <img
+              <SessionImage
                 alt={activeItem.alt}
                 className="max-h-full max-w-full select-none rounded-xl border border-border bg-background object-contain shadow-2xl"
                 data-testid={imageTestId}
@@ -533,7 +535,7 @@ export function useImageDownload(activeItem?: ImagePreviewDialogItem) {
       } catch (error) {
         if (
           !platform?.saveFile &&
-          isHttpSource(activeItem.src) &&
+          !sessionMedia(activeItem.src) && isHttpSource(activeItem.src) &&
           !(error instanceof ImageDownloadError && error.code === "file_too_large")
         ) {
           // <img> 可显示无 CORS 资源，但 fetch 无法读取；交给浏览器原生导航避免假失败。

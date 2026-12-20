@@ -1,6 +1,9 @@
 // 远程操控：普通浏览器里没有 preload，window.hcode 改由 HTTP + SSE 实现。
 // 断线重连后先取活动会话列表，再逐个会话取快照覆盖本地内容；快照 seq 之前的事件丢弃，避免流式文字重复。
+import { ResourceClient } from "./remote/sessionClient";
+import { RESOURCE_READS } from "@hcode/shared/sessionResources";
 import { EVENT_CHANNELS, type EventChannel, type HCodeBridge, type InvokeChannel } from "@hcode/shared/ipc";
+import { BLOCK_PATH, DIRECT_BLOCK, HASH_SIZE, type DirectCapability, type ExchangeBlock } from "@hcode/shared/directTransfer";
 import type { RemoteOnlyInvokeMap, RemoteSessionSnapshot } from "@hcode/shared/remoteControl";
 import type { ChatStateEvent, PermissionRequestEvent, SessionRef, SessionLoadResult, Settings, SettingsPatch } from "@hcode/shared/types";
 
@@ -30,11 +33,13 @@ const EMPTY_RESULTS: Partial<Record<InvokeChannel, unknown>> = {
 
 export class RemoteUnauthorizedError extends Error {}
 
-async function post(path: string, body: unknown, signal?: AbortSignal): Promise<unknown> {
+async function post(path: string, body: unknown, signal?: AbortSignal, onCapability?: (value?: DirectCapability) => void): Promise<unknown> {
   const response = await fetch(path, { method: "POST", headers: HEADERS, credentials: "same-origin", body: JSON.stringify(body), signal });
-  const data = await response.json().catch(() => ({})) as { ok?: boolean; result?: unknown; error?: string };
+  const data = await response.json().catch(() => ({})) as { ok?: boolean; result?: unknown; error?: string; directFiles?: DirectCapability };
   if (response.status === 401 && path === "api/invoke") throw new RemoteUnauthorizedError(data.error ?? "需要登录");
   if (!response.ok || !data.ok) throw new Error(data.error ?? `请求失败（${response.status}）`);
+  const value = data.directFiles;
+  onCapability?.(value && typeof value.nodeId === "string" && value.nodeId && typeof value.nodeName === "string" ? value : undefined);
   return data.result;
 }
 
@@ -102,6 +107,11 @@ export function createRemoteBridge(): HCodeBridge & {
   loadEarlier(ref: SessionRef, beforeRowId: number): Promise<SessionLoadResult>;
   setViewedSessions(keys: string[]): void;
   stageAttachment: typeof stageAttachment;
+  readonly directFiles?: DirectCapability;
+  readonly resources?: ResourceClient;
+  readonly directSignal: AbortSignal;
+  exchangeBlock: ExchangeBlock;
+  directRequest(body: object, signal?: AbortSignal): Promise<unknown>;
   readTextPage(path: string, offset: number, version?: string): Promise<import("@hcode/shared/remoteControl").RemoteTextPage>;
   imageUrl(path: string): Promise<string>;
   loadToolDetails(ref: string, signal?: AbortSignal): Promise<import("@hcode/shared/types").ConversationRow & { kind: "toolCall" }>;
@@ -132,6 +142,14 @@ export function createRemoteBridge(): HCodeBridge & {
   let source: EventSource | null = null;
   let eventRetryTimer: ReturnType<typeof setTimeout> | null = null;
   let syncGeneration = 0;
+  let resources: ResourceClient | undefined;
+  const directRequest = async (body: object, signal?: AbortSignal) => {
+    if (!capability) throw new Error("当前连接不支持直传");
+    const timeout = AbortSignal.timeout(15_000);
+    return post("api/direct", body, signal ? AbortSignal.any([signal, timeout]) : timeout);
+  };
+  let capability: DirectCapability | undefined;
+  let directController: AbortController | undefined;
   let connection: RemoteConnectionState = "disconnected";
   const connectionListeners = new Set<(state: RemoteConnectionState) => void>();
   const setConnection = (state: RemoteConnectionState) => {
@@ -143,7 +161,15 @@ export function createRemoteBridge(): HCodeBridge & {
     const timeout = CALL_TIMEOUTS[channel];
     const signals = [signal, timeout ? AbortSignal.timeout(timeout) : undefined].filter((item): item is AbortSignal => item !== undefined);
     try {
-      return await post("api/invoke", { channel, args }, signals.length ? AbortSignal.any(signals) : undefined);
+      const client = resources;
+      if (client && directController) signals.push(directController.signal);
+      const current = signals.length ? AbortSignal.any(signals) : undefined;
+      if (client && RESOURCE_READS.has(channel)) {
+        const result = await client.read(channel, args, current);
+        if (result) return result.value;
+      }
+      const staged = client && await client.vision(channel, args, current);
+      return await post("api/invoke", { channel, ...staged, args: staged?.args ?? args }, current);
     } catch (error) {
       // 口令被重新生成或电脑上关闭了远程操控：回到登录页。
       if (error instanceof RemoteUnauthorizedError) location.reload();
@@ -366,12 +392,40 @@ export function createRemoteBridge(): HCodeBridge & {
     async refreshHistory(ref, firstRowId) { return await call("sessions:refresh", [ref, firstRowId]) as SessionLoadResult; },
     remote: true,
     stageAttachment,
+    get directFiles() { return capability; },
+    get directSignal() { return (directController ??= new AbortController()).signal; },
+    async exchangeBlock(block, signal) {
+      if (!capability) throw new Error("当前连接不支持文件中继");
+      const response = await fetch(BLOCK_PATH, {
+        method: "POST", credentials: "same-origin", signal: AbortSignal.any([signal, AbortSignal.timeout(90_000)]),
+        headers: {
+          ...HEADERS, "Content-Type": "application/octet-stream", "X-HCode-File": block.id,
+          "X-HCode-Relay": block.relayId, "X-HCode-Offset": String(block.offset),
+        },
+        body: block.data,
+      });
+      if (response.ok && response.headers.get("content-type") === "application/octet-stream") {
+        if (Number(response.headers.get("content-length")) > DIRECT_BLOCK + HASH_SIZE) throw new Error("中继响应超限");
+        return new Uint8Array(await response.arrayBuffer());
+      }
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.ok || !Number.isSafeInteger(data.result?.offset)) {
+        throw new Error(data?.error ?? "中继请求失败，请检查网络和登录状态");
+      }
+      return data.result;
+    },
+    directRequest,
+    get resources() { return resources; },
     onConnectionChange(listener) {
       connectionListeners.add(listener);
       listener(connection);
       return () => { connectionListeners.delete(listener); };
     },
     disconnect() {
+      directController?.abort();
+      resources = undefined;
+      directController = undefined;
+      capability = undefined;
       source?.close();
       cancelSync();
       source = null;
@@ -426,8 +480,21 @@ export function createRemoteBridge(): HCodeBridge & {
     async connect(signal) {
       setConnection("connecting");
       const timeout = AbortSignal.timeout(LIVE_TIMEOUT_MS);
-      await post("api/invoke", { channel: "chat:live", args: [] }, signal ? AbortSignal.any([signal, timeout]) : timeout);
-      signal?.throwIfAborted();
+      directController?.abort();
+      resources = undefined;
+      directController = undefined;
+      capability = undefined;
+      const controller = directController = new AbortController();
+      const login = AbortSignal.any(signal ? [signal, timeout, controller.signal] : [timeout, controller.signal]);
+      await post("api/invoke", { channel: "chat:live", args: [] }, login, value => {
+        if (login.aborted) return;
+        capability = value;
+        if (value?.resources === true && globalThis.isSecureContext) {
+          resources = new ResourceClient(directRequest, controller.signal);
+          resources.warm();
+        }
+      });
+      login.throwIfAborted();
       openEvents();
     },
   };

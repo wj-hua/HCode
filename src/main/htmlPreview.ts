@@ -15,12 +15,17 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".webp": "image/webp", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".avif": "image/avif",
   ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf",
 };
-const PREVIEW_CSP = [
-  "default-src 'none'", "sandbox allow-scripts", "script-src 'self' 'unsafe-inline'",
-  "style-src 'self' 'unsafe-inline' https:", "img-src 'self' data: blob: https:",
-  "font-src 'self' data: https:", "connect-src 'none'", "frame-src 'none'",
-  "object-src 'none'", "base-uri 'self'", "form-action 'none'",
-].join("; ");
+/** 仅云端直连的隔离框架需要读取在框架内部创建的静态对象。 */
+export function previewPolicy(direct = false) {
+  const blobs = direct ? " blob:" : "";
+  return [
+    "default-src 'none'", "sandbox allow-scripts", "script-src 'self' 'unsafe-inline'" + blobs,
+    "style-src 'self' 'unsafe-inline' https:" + blobs, "img-src 'self' data: blob: https:",
+    "font-src 'self' data: https:" + blobs, "connect-src 'none'", "frame-src 'none'",
+    "object-src 'none'", "base-uri 'self'", "form-action 'none'",
+  ].join("; ");
+}
+const PREVIEW_CSP = previewPolicy();
 
 function isInside(root: string, path: string): boolean {
   const child = relative(root, path);
