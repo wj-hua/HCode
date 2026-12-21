@@ -113,12 +113,13 @@
     padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   }
   .remote-control .composer-input { gap: 0.5rem; }
-  /* 工具条在手机上保持单行：左侧附件与权限，右侧上下文、模型与发送，模型名过长时截断。 */
+  /* 窄屏上方按需展示次级条，底部主操作行保持单行：右侧在剩余空间内弹性截断模型名，禁止向左溢出盖住左侧。 */
+  .remote-control .composer-toolbar-meta { min-inline-size: 0; }
   .remote-control .composer-toolbar { align-items: center; gap: 0.25rem; }
   .remote-control .composer-toolbar,
   .remote-control .composer-toolbar :is(div, span) { flex-wrap: nowrap; }
   .remote-control .composer-toolbar-primary { flex: none; }
-  .remote-control .composer-toolbar-secondary { flex: 1 1 0; }
+  .remote-control .composer-toolbar-secondary { flex: 1 1 0; min-inline-size: 0; overflow-x: clip; overflow-y: visible; }
   .remote-control button, .remote-control [role="button"] { touch-action: manipulation; }
   .remote-control input,
   .remote-control textarea,

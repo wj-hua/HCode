@@ -1,6 +1,6 @@
 // 模拟 WebRTC 收发边界，使用真实的会话桥、资源队列、分块校验和提交路径。
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { DirectInbox, control, sendControl } from "../../../shared/directTransfer";
+import { DirectDisconnected, DirectInbox, control, sendControl } from "../../../shared/directTransfer";
 import { sendBytes, readBytes } from "../../../shared/sessionResources";
 import { createRemoteBridge } from "../remoteBridge";
 import { preferCloudUpload } from "./sessionClient";
@@ -99,5 +99,29 @@ it("手动选择普通云上传时同条消息的识图参数仍走原接口", a
   const args = { ...params, images: [image] };
   await bridge.invoke("chat:send", args);
   expect(JSON.parse(fetchMock.mock.calls[1]![1].body)).toEqual({ channel: "chat:send", args: [args] });
+  host.disconnect();
+});
+
+it("追踪资源直连状态，并在断连失败后允许手动 probe 跳过冷却重连", async () => {
+  vi.mocked(openPipe).mockRejectedValueOnce(new DirectDisconnected("主机直连暂不可用"));
+  await bridge.connect();
+  const client = bridge.resources!;
+  const phases: string[] = [];
+  const unsubscribe = client.subscribe(() => phases.push(client.snapshot().phase));
+
+  await vi.waitFor(() => {
+    expect(client.snapshot()).toEqual({ phase: "fallback", detail: "主机直连暂不可用" });
+  });
+
+  const host = peer();
+  client.probe();
+  await vi.waitFor(() => {
+    expect(client.snapshot().phase).toBe("connected");
+  });
+  expect(phases).toContain("connecting");
+  expect(phases).toContain("connected");
+  expect(openPipe).toHaveBeenCalledTimes(2);
+
+  unsubscribe();
   host.disconnect();
 });
