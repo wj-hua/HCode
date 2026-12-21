@@ -296,3 +296,30 @@ it('停止未获确认时仍保留项目写入锁，迟到原生终态之后才�
     expect(await next).toMatchObject({ status: 'succeeded' });
   } finally { vi.useRealTimers(); }
 });
+it('sessionParentLinks 导出实时父子关联，重启恢复后的未终结记录标记为 interrupted', async () => {
+  const f = await fixture('succeeded', true, true, undefined, true);
+  const stale: AgentInvocation = {
+    id: randomUUID(), seq: 1, createdAt: 10, source, sourceTurnId: 'old-turn',
+    input: { agent: 'agy', mode: 'execute', prompt: '上次中断的任务' },
+    sessionKey: randomUUID(), nativeSessionId: 'stale-worker', status: 'running',
+  };
+  await f.repository.save(stale);
+
+  const pending = f.call({ agent: 'codex', mode: 'execute', prompt: '运行中的子会话' });
+  try {
+    await vi.waitFor(() => expect(f.sent).toHaveLength(1));
+    const during = await f.service.sessionParentLinks();
+    expect(during).toEqual(expect.arrayContaining([
+      expect.objectContaining({ childAgent: 'agy', childSessionId: 'stale-worker', parentAgent: 'claude', parentSessionId: 'native-source', status: 'interrupted' }),
+      expect.objectContaining({ childAgent: 'codex', childSessionId: 'native-worker', parentAgent: 'claude', parentSessionId: 'native-source', status: 'running' }),
+    ]));
+  } finally {
+    f.finish();
+    await pending;
+  }
+
+  const after = await f.service.sessionParentLinks();
+  expect(after).toEqual(expect.arrayContaining([
+    expect.objectContaining({ childAgent: 'codex', childSessionId: 'native-worker', parentAgent: 'claude', parentSessionId: 'native-source', status: 'succeeded' }),
+  ]));
+});

@@ -1,7 +1,8 @@
 // 跨项目的最近会话入口。使用项目索引中的摘要，列表顺序独立于项目置顶和展开状态。
 import { useMemo, useState } from "react";
 import { presentationTitle } from "@hcode/shared/collaborationPresentation";
-import type { Project } from "@hcode/shared/types";
+import { matchSessionWithChildren, sessionActivityTime } from "@hcode/shared/sessionHierarchy";
+import type { Project, SessionSummary } from "@hcode/shared/types";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible.js";
 import { usePresentationStore } from "../collaboration/presentationStore";
 import { SessionItem } from "./SessionItem";
@@ -13,14 +14,15 @@ export function RecentSessionsSection({ projects, query }: { projects: Project[]
   const [showAll, setShowAll] = useState(false);
   const entries = usePresentationStore((state) => state.entries);
   const matching = useMemo(() => {
+    const titleOf = (target: SessionSummary) =>
+      presentationTitle(target.title, { agent: target.agent, projectPath: target.projectPath, sessionId: target.id }, entries);
     const recent = projects.flatMap((project) =>
       (project.recentSessions ?? []).map((session) => ({ project, session })),
-    ).sort((left, right) => right.session.updatedAt - left.session.updatedAt);
-    if (!query) return recent;
-    return recent.filter(({ project, session }) => {
-      const identity = { agent: session.agent, projectPath: project.path, sessionId: session.id };
-      const title = presentationTitle(session.title, identity, entries);
-      return [title, project.name, project.path].some((value) => value.toLowerCase().includes(query));
+    ).sort((left, right) => sessionActivityTime(right.session) - sessionActivityTime(left.session));
+    return recent.flatMap(({ project, session }) => {
+      const match = matchSessionWithChildren(session, query, titleOf, `${project.name} ${project.path}`);
+      if (!match.matched) return [];
+      return [{ project, session, visibleChildren: match.visibleChildren, matchedChild: match.matchedChild }];
     });
   }, [projects, query, entries]);
   const visible = showAll ? matching : matching.slice(0, PREVIEW_COUNT);
@@ -34,11 +36,13 @@ export function RecentSessionsSection({ projects, query }: { projects: Project[]
         <CollapsibleContent>
           {matching.length ? (
             <ul className="space-y-0.5">
-              {visible.map(({ project, session }) => (
+              {visible.map(({ project, session, visibleChildren, matchedChild }) => (
                 <SessionItem
                   key={JSON.stringify([project.path, session.agent, session.id])}
                   session={session}
                   projectName={project.name}
+                  childSessions={visibleChildren}
+                  forceExpanded={matchedChild}
                 />
               ))}
             </ul>

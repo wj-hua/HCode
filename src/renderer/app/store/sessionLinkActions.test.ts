@@ -37,6 +37,14 @@ it("按 CLI 与会话 id 打开项目内的会话并展开该项目", async () =
   expect(state.openSession).toHaveBeenCalledWith(summary("abc", "codex"));
 });
 
+it("通知深链命中嵌套在主会话下的子会话时也能准确打开", async () => {
+  const child = summary("child-1", "claude");
+  invoke.mockResolvedValue([{ ...summary("parent-1", "agy"), childSessions: [child] }]);
+  await openSessionLink(() => state, { agent: "claude", sessionId: "child-1", projectPath: "/work/HCode" });
+  expect(state.toggleProject).toHaveBeenCalledWith("/work/HCode", true);
+  expect(state.openSession).toHaveBeenCalledWith(child);
+});
+
 it("会话已不存在时抛出明确错误，不打开任何会话", async () => {
   invoke.mockResolvedValue([summary("other", "codex")]);
   await expect(openSessionLink(() => state, { agent: "codex", sessionId: "abc", projectPath: "/work/HCode" })).rejects.toThrow("不存在");

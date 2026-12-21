@@ -6,6 +6,7 @@ import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { AgentInvocationService } from './invocations/agentInvocationService.js';
 import { InvocationRepository } from './invocations/invocationRepository.js';
+import { groupChildSessions } from "../shared/sessionHierarchy.js";
 import { MemoryRepository } from './memory/memoryRepository.js';
 import { MemoryService } from './memory/memoryService.js';
 import { mergeHosted } from './sessions/researchRuntime.js';
@@ -260,8 +261,14 @@ async function bootstrap() {
   handle("extensions:setSkillEnabled", (agent, projectPath, path, name, enabled) => extensions.setSkillEnabled(agent, projectPath, path, name, enabled));
   handle("quota:list", (force) => quota!.list(force));
 
+  const groupedSessions = async (refresh = false) => {
+    const all = await agents.allSessions(refresh);
+    const links = await invocations.sessionParentLinks().catch(() => []);
+    return groupChildSessions(all, links);
+  };
+
   handle("workspace:conversation", () => conversationWorkspace.ensure());
-  handle("projects:list", async (refresh) => buildProjects(await agents.allSessions(refresh), store, conversationWorkspace.path));
+  handle("projects:list", async (refresh) => buildProjects(await groupedSessions(refresh), store, conversationWorkspace.path));
   handle("projects:add", async () => {
     const result = await dialog.showOpenDialog(mainWindow!, {
       properties: ["openDirectory", "createDirectory"],
@@ -273,13 +280,13 @@ async function bootstrap() {
       ...prefs,
       manual: path === conversationWorkspace.path || prefs.manual.includes(path) ? prefs.manual : [path, ...prefs.manual],
     }));
-    const projects = buildProjects(await agents.allSessions(), store, conversationWorkspace.path);
+    const projects = buildProjects(await groupedSessions(), store, conversationWorkspace.path);
     return projects.find((project) => project.path === path) ?? null;
   });
   handle("projects:addPath", async (input, create) => {
     const path = await prepareProjectDirectory(input, create, conversationWorkspace.path);
     store.updateProjects((prefs) => ({ ...prefs, manual: prefs.manual.includes(path) ? prefs.manual : [path, ...prefs.manual] }));
-    const project = buildProjects(await agents.allSessions(), store, conversationWorkspace.path).find((item) => item.path === path);
+    const project = buildProjects(await groupedSessions(), store, conversationWorkspace.path).find((item) => item.path === path);
     if (!project) throw new Error("无法添加项目");
     send("sessions:indexChanged", { projectPaths: [path] });
     return project;
@@ -318,7 +325,7 @@ async function bootstrap() {
   });
 
   handle("sessions:list", async (projectPath) =>
-    (await agents.allSessions()).filter((session) => session.projectPath === projectPath),
+    (await groupedSessions()).filter((session) => session.projectPath === projectPath),
   );
   handle("sessions:load", async (ref) => {
     const result = await agents.get(ref.agent).loadSession(ref.id, ref.projectPath);
@@ -399,7 +406,15 @@ async function bootstrap() {
     if (!agent.steer) return { delivered: false, reason: `${AGENTS[agent.kind].name} 不支持回合中插话` };
     return agent.steer(params.sessionKey, { ...params, files: await resolveFileInputs(params.files ?? []) });
   });
-  const invocations = new AgentInvocationService(new InvocationRepository(join(app.getPath('userData'), 'agent-invocations')), execution, call => send('agentInvocation:updated', call), agent => getDefaultModel(store.settings, agent), agents);
+  const invocationSidebarState = new Map<string, string>();
+  const invocations: AgentInvocationService = new AgentInvocationService(new InvocationRepository(join(app.getPath('userData'), 'agent-invocations')), execution, call => {
+    send('agentInvocation:updated', call);
+    if (!call.nativeSessionId) return;
+    const signature = `${call.nativeSessionId}:${call.status}`;
+    if (invocationSidebarState.get(call.id) === signature) return;
+    invocationSidebarState.set(call.id, signature);
+    send("sessions:indexChanged", { projectPaths: [call.source.projectPath] });
+  }, agent => getDefaultModel(store.settings, agent), agents);
   handle('agentInvocation:list', (key, nativeId) => invocations.list(key, nativeId));
   handle('agentInvocation:cancel', id => invocations.cancel(id));
   const collaborationRepository = new CollaborationRepository(join(app.getPath("userData"), "collaborations"));

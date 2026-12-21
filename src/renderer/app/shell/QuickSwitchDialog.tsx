@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog.js";
 import type { Project, SessionSummary } from "@hcode/shared/types";
 import { AGENTS } from "@hcode/shared/agents";
+import { flattenSessionHierarchy } from "@hcode/shared/sessionHierarchy";
 import { hcode } from "../bridge";
 import { shortenHome } from "../format";
 import { useAppStore } from "../store/appStore";
@@ -23,14 +24,14 @@ export function QuickSwitchDialog({ open, onOpenChange }: { open: boolean; onOpe
     let active = true;
     setQuery("");
     setSelected(0);
-    setSessions(Object.values(cachedSessions).flat());
+    setSessions(flattenSessionHierarchy(Object.values(cachedSessions).flat()));
     setLoading(true);
     void Promise.allSettled(projects.map((project) => hcode.invoke("sessions:list", project.path))).then((results) => {
       if (!active) return;
       const items = results.flatMap((result, index) => result.status === "fulfilled"
         ? result.value
         : cachedSessions[projects[index]!.path] ?? []);
-      setSessions(items);
+      setSessions(flattenSessionHierarchy(items));
       setLoading(false);
     });
     return () => { active = false; };

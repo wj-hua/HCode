@@ -2,6 +2,7 @@
 // 远程网页参数来自 URL 查询串，本机外部请求来自主进程队列；项目权限仍由主进程 policy 裁决。
 import { AGENTS } from "@hcode/shared/agents";
 import type { ExternalSessionRequest } from "@hcode/shared/externalLinks";
+import { flattenSessionHierarchy } from "@hcode/shared/sessionHierarchy";
 import type { AgentKind, SessionSummary } from "@hcode/shared/types";
 import { hcode } from "../bridge";
 import type { AppState } from "./appStore";
@@ -42,7 +43,7 @@ export function takeSessionLink(): SessionLink | null {
  */
 export async function openSessionLink(get: () => SessionLinkState, link: SessionLink): Promise<void> {
   const sessions = await hcode.invoke("sessions:list", link.projectPath);
-  const summary = sessions.find(session => session.id === link.sessionId && session.agent === link.agent);
+  const summary = flattenSessionHierarchy(sessions).find(session => session.id === link.sessionId && session.agent === link.agent);
   if (!summary) throw new Error("通知对应的会话不存在或已删除");
   get().toggleProject(link.projectPath, true);
   void get().openSession(summary);

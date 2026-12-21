@@ -10,7 +10,8 @@ import {
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useMemo, useState, type CSSProperties, type MouseEvent } from "react";
-import type { Project } from "@hcode/shared/types";
+import type { Project, SessionSummary } from "@hcode/shared/types";
+import { matchSessionWithChildren } from "@hcode/shared/sessionHierarchy";
 import { sessionPinKey, sortSessionsWithPins } from "@hcode/shared/sessionPins";
 import { Button, buttonVariants } from "@/components/ui/button.js";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.js";
@@ -131,9 +132,15 @@ export function ProjectItem({
   const presentationErrors = usePresentationStore(state => state.errors);
   const grouped = useMemo(() => groupCollaborationSessions(sessions ?? [], entries, project.path), [sessions, entries, project.path]);
   const sorted = useMemo(() => sortSessionsWithPins(grouped.ordinary, pinnedSessions), [grouped, pinnedSessions]);
-  const filtered = query
-    ? sorted.filter((session) => presentationTitle(session.title, { agent: session.agent, projectPath: session.projectPath, sessionId: session.id }, entries).toLowerCase().includes(query))
-    : sorted;
+  const filtered = useMemo(() => {
+    const titleOf = (target: SessionSummary) =>
+      presentationTitle(target.title, { agent: target.agent, projectPath: target.projectPath, sessionId: target.id }, entries);
+    return sorted.flatMap((session) => {
+      const match = matchSessionWithChildren(session, query, titleOf);
+      if (!match.matched) return [];
+      return [{ session, visibleChildren: match.visibleChildren, matchedChild: match.matchedChild }];
+    });
+  }, [sorted, query, entries]);
   const isOpen = !collapsed && (expanded || (query.length > 0 && (filtered.length > 0 || grouped.groups.some(group => collaborationGroupMatchesQuery(group, query)))));
   const visible = filtered.slice(0, limit);
   // 与 ZCode 一致：操作按钮只在交互时挂载，菜单打开时保活。
@@ -279,8 +286,13 @@ export function ProjectItem({
                   <div className="px-8.5 py-2 text-ui-base text-foreground-subtlest">暂无会话</div>
                 ) : (
                   <ul className="space-y-0.5">
-                    {visible.map((session) => (
-                      <SessionItem key={sessionPinKey(session)} session={session} />
+                    {visible.map(({ session, visibleChildren, matchedChild }) => (
+                      <SessionItem
+                        key={sessionPinKey(session)}
+                        session={session}
+                        childSessions={visibleChildren}
+                        forceExpanded={matchedChild}
+                      />
                     ))}
                   </ul>
                 )}

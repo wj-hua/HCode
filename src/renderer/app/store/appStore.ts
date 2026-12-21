@@ -30,6 +30,7 @@ import type {
 import { DEFAULT_SETTINGS, getDefaultModel } from "@hcode/shared/types";
 import { agyContextUsage, agyContextWindowTokens, normalizeAgyModelSelection } from "@hcode/shared/agyModels";
 import { sessionPinKey } from "@hcode/shared/sessionPins";
+import { flattenSessionHierarchy } from "@hcode/shared/sessionHierarchy";
 import { encodeAsyncReply, pendingAsyncQuestions } from "@hcode/shared/codexAsyncQuestions";
 import { AGENT_KINDS, AGENTS } from "@hcode/shared/agents";
 import { toast } from "@/components/ui/toast.js";
@@ -297,10 +298,10 @@ function withLiveSessions(
   projectPath: string,
   conversations: Record<string, Conversation>,
 ): SessionSummary[] {
-  const ids = new Set(list.map((item) => item.id));
+  const keys = new Set(flattenSessionHierarchy(list).map((item) => sessionPinKey(item)));
   const live = Object.values(conversations)
     .filter((conv): conv is Conversation & { sessionId: string } =>
-      conv.projectPath === projectPath && Boolean(conv.sessionId) && !ids.has(conv.sessionId!))
+      conv.projectPath === projectPath && Boolean(conv.sessionId) && !keys.has(sessionPinKey({ agent: conv.agent, id: conv.sessionId! })))
     .map(liveSummary);
   return live.length ? [...live, ...list].sort((a, b) => b.updatedAt - a.updatedAt) : list;
 }
@@ -1386,9 +1387,9 @@ export const useAppStore = create<AppState>((set, get) => {
 
     async renameSession(summary, title) {
       await hcode.invoke("sessions:rename", { agent: summary.agent, id: summary.id, projectPath: summary.projectPath }, title);
-      const conv = Object.values(get().conversations).find((c) => c.sessionId === summary.id);
+      const conv = Object.values(get().conversations).find((c) => c.agent === summary.agent && c.sessionId === summary.id);
       if (conv) patchConversation(conv.viewId, { title });
-      await get().loadSessions(summary.projectPath);
+      await Promise.all([get().loadSessions(summary.projectPath), get().refreshProjects()]);
     },
 
     setSessionPinned(summary, pinned) {
@@ -1456,7 +1457,7 @@ export const useAppStore = create<AppState>((set, get) => {
         });
         triggerDeferredLoadIfNeeded(nextActiveViewId);
       }
-      await get().loadSessions(summary.projectPath);
+      await Promise.all([get().loadSessions(summary.projectPath), get().refreshProjects()]);
     },
 
     async forkFromMessage(rowId, mode) {
