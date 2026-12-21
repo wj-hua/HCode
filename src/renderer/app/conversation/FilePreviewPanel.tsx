@@ -1,4 +1,4 @@
-import { ChevronRightIcon, CopyIcon, DownloadIcon, EllipsisIcon, ExternalLinkIcon, EyeIcon, FileCode2Icon, FolderOpenIcon, RefreshCwIcon } from "lucide-react";
+import { ChevronRightIcon, CopyIcon, DownloadIcon, EllipsisIcon, ExternalLinkIcon, EyeIcon, FileCode2Icon, FolderOpenIcon, RefreshCwIcon, WrapTextIcon } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { MermaidBlock } from "@/components/ai-elements/mermaid-block.js";
 import { MessageResponse } from "@/components/ai-elements/message.js";
@@ -29,11 +29,12 @@ import { useFilePreviewResult } from "./useFilePreviewResult";
 import { hcode, isRemote } from "../bridge";
 import { useDirectDownload } from "../remote/useDirectFiles";
 import { DirectDownloadBanner } from "../remote/DirectTransferCard";
-import { useNarrowRemote } from "../remote/useNarrowRemote";
+import { useNarrowRemote, usePortraitNarrowRemote } from "../remote/useNarrowRemote";
 import { errorMessage } from "../store/appStore";
 import { useUiStore } from "../store/uiStore";
 import { useFilePreview } from "./FilePreviewContext";
-import { FileSourcePreview } from "./FileSourcePreview";
+import { formatCompactDirectoryPath, resolveFilePreviewWrapLongLines } from "./filePreviewPresentation";
+import { FileSourcePreview, PreviewWrapToggleButton } from "./FileSourcePreview";
 import { SidePanel } from "./SidePanel";
 import { HtmlPreviewContent } from "./HtmlPreviewContent";
 
@@ -62,6 +63,7 @@ function buildBreadcrumb(path: string, workspacePath?: string) {
 export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource; onClose: () => void }) {
   const preview = useFilePreview();
   const narrow = useNarrowRemote();
+  const portraitNarrow = usePortraitNarrowRemote();
   const [revision, setRevision] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
   const [markdownViewMode, setMarkdownViewMode] = useState<ViewMode>("preview");
@@ -77,9 +79,22 @@ export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource
     mq.addEventListener("change", update);
     return () => mq.removeEventListener("change", update);
   }, []);
+  // 横竖屏切换时恢复跟随当前方向的默认换行策略，避免切横屏后仍锁在旧方向的覆盖态。
+  useEffect(() => {
+    setWrapOverride(null);
+  }, [portraitNarrow]);
   const mode = theme === "system" ? (systemDark ? "dark" : "light") : resolveTheme(theme);
   const previewTheme = mode === "dark" ? settings.darkTheme : settings.lightTheme;
-  const wrapLongLines = wrapOverride ?? settings.wrapLongLines;
+  const wrapLongLines = resolveFilePreviewWrapLongLines({
+    userOverride: wrapOverride,
+    defaultWrap: settings.wrapLongLines,
+    portraitNarrow,
+  });
+  const effectiveCodePreviewSettings = useMemo(
+    () => (settings.wrapLongLines === wrapLongLines ? settings : { ...settings, wrapLongLines }),
+    [settings, wrapLongLines],
+  );
+  const toggleWrapLongLines = () => setWrapOverride(!wrapLongLines);
   const path = source.path;
   const workspacePath = source.workspacePath ?? preview?.workspacePath;
   const breadcrumb = useMemo(() => path ? buildBreadcrumb(path, workspacePath) : null, [path, workspacePath]);
@@ -116,9 +131,9 @@ export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource
   const language = source.type === "text" ? source.language : inferCodeLanguage(path, content ?? patch ?? undefined);
   const canToggleMarkdown = content !== undefined && language === "markdown";
   const canToggleSvg = content !== undefined && isSvgPath(path);
-  const canToggleWrap = content !== undefined && !isMermaidLanguage(language)
+  const canToggleWrap = Boolean(patch) || (content !== undefined && !isMermaidLanguage(language)
     && !(canToggleMarkdown && markdownViewMode === "preview") && !(canToggleSvg && svgViewMode === "preview")
-    && !(canToggleHtml && htmlViewMode === "preview");
+    && !(canToggleHtml && htmlViewMode === "preview"));
   const hasViewOptions = canToggleMarkdown || canToggleSvg || canToggleWrap;
 
   const renderBody = () => {
@@ -136,7 +151,24 @@ export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource
       return <p role="status" className="p-4 text-ui-sm text-foreground-subtle">工具内容超过 256 KiB 预览上限。{path ? "请用默认应用打开文件。" : "请在工具卡片中查看。"}</p>;
     }
     if (patch) {
-      return <HighlightedLightweightDiffPreview codePreviewSettings={settings} language={language} lines={lines} path={path} theme={previewTheme} />;
+      return (
+        <div className="flex h-full min-h-0 flex-col">
+          <HighlightedLightweightDiffPreview
+            className="min-h-0 flex-1"
+            codePreviewSettings={effectiveCodePreviewSettings}
+            language={language}
+            lines={lines}
+            path={path}
+            theme={previewTheme}
+          />
+          {narrow ? (
+            <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-border bg-background px-3 py-1 text-ui-sm text-foreground-subtle">
+              <PreviewWrapToggleButton wrapped={wrapLongLines} onToggle={toggleWrapLongLines} />
+              <span className="tabular-nums">{lines.length} 行</span>
+            </footer>
+          ) : null}
+        </div>
+      );
     }
     if (result?.kind === "missing") {
       return <div className="space-y-2 p-4"><p>文件不存在或无法访问。</p>
@@ -181,7 +213,7 @@ export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource
           <MessageResponse
             className="min-w-0 break-words"
             theme={theme}
-            codePreviewSettings={settings}
+            codePreviewSettings={effectiveCodePreviewSettings}
             documentPath={path}
             workspacePath={workspacePath}
             onOpenFileLink={preview?.onOpenFileLink}
@@ -197,25 +229,48 @@ export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource
     if (isMermaidLanguage(language)) {
       return <div className="p-4"><MermaidBlock code={content} theme={theme} className="rounded-xl border border-border" /></div>;
     }
-    return <FileSourcePreview code={content} language={language} mode={mode} showLineNumbers={settings.showLineNumbers} wrapLongLines={wrapLongLines} fontSizePx={settings.fontSizePx} />;
+    return (
+      <FileSourcePreview
+        code={content}
+        language={language}
+        mode={mode}
+        showLineNumbers={settings.showLineNumbers}
+        wrapLongLines={wrapLongLines}
+        fontSizePx={settings.fontSizePx}
+        onToggleWrap={narrow ? toggleWrapLongLines : undefined}
+      />
+    );
   };
 
   const title = breadcrumb ? (
-    <span className="flex min-w-0 items-center gap-0.5 text-ui-base font-normal text-foreground-subtle" title={path}>
-      <span className="min-w-0 truncate">{breadcrumb.rootLabel}</span>
-      {breadcrumb.parents.map((segment, index) => (
-        <Fragment key={`${segment}-${index}`}>
-          <ChevronRightIcon className="size-3.5 shrink-0 text-foreground-subtlest" />
-          <span className="min-w-0 truncate">{segment}</span>
-        </Fragment>
-      ))}
-      <ChevronRightIcon className="size-3.5 shrink-0 text-foreground-subtlest" />
-      {/* 空间不足时先压缩目录段，尽量保留文件名完整。 */}
-      <span className="inline-flex min-w-0 max-w-full shrink-0 items-center gap-1 font-medium text-foreground">
-        <FileDisplayIcon src={resolveFileDisplayDescriptor(path!).fileIconSrc} size={14} className="shrink-0" />
-        <span className="truncate">{breadcrumb.fileLabel}</span>
+    narrow ? (
+      // 手机窄屏取消逐段压缩面包屑，主行完整展示文件名，次行以紧凑目录路径辅助定位。
+      <span className="flex min-w-0 flex-col leading-tight" title={path}>
+        <span className="inline-flex min-w-0 items-center gap-1 text-ui-base font-medium text-foreground">
+          <FileDisplayIcon src={resolveFileDisplayDescriptor(path!).fileIconSrc} size={14} className="shrink-0" />
+          <span className="truncate">{breadcrumb.fileLabel}</span>
+        </span>
+        <span className="truncate text-[11px] font-normal text-foreground-subtle">
+          {formatCompactDirectoryPath(breadcrumb)}
+        </span>
       </span>
-    </span>
+    ) : (
+      <span className="flex min-w-0 items-center gap-0.5 text-ui-base font-normal text-foreground-subtle" title={path}>
+        <span className="min-w-0 truncate">{breadcrumb.rootLabel}</span>
+        {breadcrumb.parents.map((segment, index) => (
+          <Fragment key={`${segment}-${index}`}>
+            <ChevronRightIcon className="size-3.5 shrink-0 text-foreground-subtlest" />
+            <span className="min-w-0 truncate">{segment}</span>
+          </Fragment>
+        ))}
+        <ChevronRightIcon className="size-3.5 shrink-0 text-foreground-subtlest" />
+        {/* 空间不足时先压缩目录段，尽量保留文件名完整。 */}
+        <span className="inline-flex min-w-0 max-w-full shrink-0 items-center gap-1 font-medium text-foreground">
+          <FileDisplayIcon src={resolveFileDisplayDescriptor(path!).fileIconSrc} size={14} className="shrink-0" />
+          <span className="truncate">{breadcrumb.fileLabel}</span>
+        </span>
+      </span>
+    )
   ) : source.title;
 
   const actions = (
@@ -276,7 +331,7 @@ export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource
               <>
                 {canToggleMarkdown || canToggleSvg ? <DropdownMenuSeparator /> : null}
                 <DropdownMenuCheckboxItem checked={wrapLongLines} onCheckedChange={(checked) => setWrapOverride(Boolean(checked))}>
-                  <FileCode2Icon className="size-4" />自动换行
+                  <WrapTextIcon className="size-4" />自动换行
                 </DropdownMenuCheckboxItem>
               </>
             ) : null}
@@ -310,7 +365,7 @@ export function FilePreviewPanel({ source, onClose }: { source: CodeViewerSource
           onSave={directDownload.save}
         />
       ) : null}
-      <div className="min-h-0 flex-1 overflow-auto">{renderBody()}</div>
+      <div className={`min-h-0 flex-1 ${canToggleWrap && wrapLongLines ? "overflow-y-auto overflow-x-hidden" : "overflow-auto"}`}>{renderBody()}</div>
     </SidePanel>
   );
 }

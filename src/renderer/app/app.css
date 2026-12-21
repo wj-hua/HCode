@@ -45,6 +45,19 @@
   border-left: 0;
 }
 .file-preview-layout[data-mobile-overlay] > .file-preview-side-panel > .collaboration-resize-handle { display: none; }
+/* 手机窄屏文件预览收紧顶栏和行号边距，把更多横向阅读空间留给代码正文。 */
+.file-preview-layout[data-mobile-overlay] > .file-preview-side-panel > .side-panel-header {
+  padding-inline: 0.75rem;
+}
+.file-preview-layout[data-mobile-overlay] .file-source-preview {
+  --code-viewer-gutter-padding-start: 0.75ch;
+  --code-viewer-gutter-padding-end: 0.75ch;
+  --code-viewer-line-padding-inline: 0.75ch;
+}
+.file-preview-layout[data-mobile-overlay] [data-lightweight-diff-preview] [data-lightweight-diff-gutter] {
+  width: 2.5rem;
+  padding-inline: 0.375rem;
+}
 .collaboration-side-panel {
   width: min(var(--collaboration-preferred-width, 30rem), 85%);
   container: collaboration-panel / inline-size;

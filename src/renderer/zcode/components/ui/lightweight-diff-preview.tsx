@@ -121,7 +121,11 @@ export function LightweightDiffPreview({
 
   return (
     <div
-      className={cn("w-full min-w-0 overflow-auto bg-background", className)}
+      className={cn(
+        "w-full min-w-0 bg-background",
+        codePreviewSettings.wrapLongLines ? "overflow-y-auto overflow-x-hidden" : "overflow-auto",
+        className,
+      )}
       data-lightweight-diff-preview
       {...props}
     >
@@ -157,6 +161,7 @@ export function LightweightDiffPreview({
               {codePreviewSettings.showLineNumbers ? (
                 <span
                   aria-hidden="true"
+                  data-lightweight-diff-gutter
                   className={cn(
                     "sticky left-0 z-[1] w-12 shrink-0 select-none border-r border-border px-2 text-right tabular-nums",
                     lineStyles.lineNumberClassName,
@@ -168,9 +173,9 @@ export function LightweightDiffPreview({
               ) : null}
               <code
                 className={cn(
-                  "block flex-1 px-3",
+                  "block min-w-0 flex-1 px-3",
                   codePreviewSettings.wrapLongLines
-                    ? "whitespace-pre-wrap break-words"
+                    ? "whitespace-pre-wrap [overflow-wrap:anywhere]"
                     : "whitespace-pre",
                 )}
               >

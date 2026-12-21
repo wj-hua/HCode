@@ -22,7 +22,7 @@ export function SidePanel({ label, title, actions, onClose, children, focus = fa
   return (
     <aside onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); onClose(); } }} className={`${docked ? "file-preview-side-panel relative min-h-0 shrink-0" : "absolute inset-y-0 right-0 z-20 w-[min(560px,85%)] shadow-xl"} flex flex-col border-l border-border bg-background ${collaboration ? "collaboration-side-panel" : ""}`} aria-label={label}>
       {collaboration || docked ? <PanelResizeHandle docked={docked} label={docked ? "调整文件预览宽度" : "调整协作面板宽度"} /> : null}
-      <div ref={header} tabIndex={-1} className="outline-none flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+      <div ref={header} tabIndex={-1} className="side-panel-header outline-none flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
         <div className="min-w-0 truncate font-medium text-foreground">{title}</div>
         <div className="flex shrink-0 items-center gap-1">
           {returnPanel ? <Button variant="ghost" size="sm" onClick={() => setSidePanel(returnPanel)}>返回协作任务</Button> : null}
