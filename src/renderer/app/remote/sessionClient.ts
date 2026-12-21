@@ -10,6 +10,13 @@ export interface DirectLinkState {
   detail?: string;
 }
 
+export interface VisionUploadProgress {
+  phase: "connecting" | "uploading" | "processing";
+  loaded: number;
+  total: number;
+  cancellable: boolean;
+}
+
 class ResourceError extends Error {}
 export class MissingResource extends ResourceError {}
 // 识图参数按消息整体提交。保留用户手动选择的普通云上传，不把传输偏好写入历史或 IPC。
@@ -163,7 +170,12 @@ export class ResourceClient {
   }
 
   /** 图片和指令分离，只有取得一次性引用才从原始参数中移除图片。 */
-  async vision(channel: string, args: unknown[], signal?: AbortSignal) {
+  async vision(
+    channel: string,
+    args: unknown[],
+    signal?: AbortSignal,
+    onProgress?: (progress: VisionUploadProgress) => void,
+  ) {
     if (channel !== "chat:send" && channel !== "chat:steer") return;
     const params = args[0] as Record<string, unknown> | undefined;
     if (!params || !Array.isArray(params.images) || !params.images.length) return;
@@ -171,9 +183,16 @@ export class ResourceClient {
     if (images.some(image => cloudImages.has(image))) return;
     const bytes = new TextEncoder().encode(JSON.stringify(images));
     if (bytes.length > RESOURCE_LIMIT) throw new Error("图片过大，请分批发送");
+    if (!this.link || this.link.signal.aborted) {
+      onProgress?.({ phase: "connecting", loaded: 0, total: bytes.length, cancellable: true });
+    }
     const staged = await this.enqueue(async pipe => {
+      onProgress?.({ phase: "uploading", loaded: 0, total: bytes.length, cancellable: true });
       sendControl(pipe, { op: "vision", channel, sessionKey: rest.sessionKey, projectPath: rest.projectPath, size: bytes.length });
-      await sendBytes(pipe, bytes);
+      await sendBytes(pipe, bytes, (sent) => {
+        const done = sent >= bytes.length;
+        onProgress?.({ phase: done ? "processing" : "uploading", loaded: sent, total: bytes.length, cancellable: !done });
+      });
       const { imageRef } = await reply(pipe);
       if (typeof imageRef !== "string" || !imageRef) throw new Error("未取得图片引用");
       return { args: [rest], imageRef };

@@ -35,6 +35,18 @@ import { encodeAsyncReply, pendingAsyncQuestions } from "@hcode/shared/codexAsyn
 import { AGENT_KINDS, AGENTS } from "@hcode/shared/agents";
 import { toast } from "@/components/ui/toast.js";
 import { hcode, isRemote } from "../bridge";
+import type { RemoteSubmitProgress } from "../remoteBridge";
+import type { InvokeMap } from "@hcode/shared/ipc";
+
+type ProgressCapableBridge = typeof hcode & {
+  invokeWithProgress?: <K extends "chat:send" | "chat:steer">(
+    channel: K,
+    args: InvokeMap[K][0],
+    onProgress: (progress: RemoteSubmitProgress) => void,
+    signal?: AbortSignal,
+  ) => Promise<InvokeMap[K][1]>;
+  resources?: unknown;
+};
 import { playNotificationSound } from "../notificationSound";
 import { drafts, fileDrafts, imageDrafts } from "../composer/drafts";
 import { usePromptSuggestionStore } from '../composer/promptSuggestionStore';
@@ -72,6 +84,14 @@ export interface QueuedMessage {
   text: string;
   images: ImageInput[];
   files: FileInput[];
+  /** 远程插话携带图片时的实时上传进度（仅在 steering 阶段使用）。 */
+  uploadProgress?: RemoteSubmitProgress;
+}
+
+/** 远程发送带图片消息时的上传进度状态。 */
+export interface SendingUploadState extends RemoteSubmitProgress {
+  imageCount: number;
+  fileCount: number;
 }
 
 export interface Conversation {
@@ -116,6 +136,8 @@ export interface Conversation {
   queue: QueuedMessage[];
   /** 已提交插话、等待主进程确认投递的消息；未投递时回到 queue。 */
   steering?: QueuedMessage[];
+  /** 远程端正在上传图片并提交消息时的实时进度。 */
+  sendingUpload?: SendingUploadState;
   /** RPC 返回和原生 userMessage 回显之间也须防止重复提交。 */
   asyncAnswerStates?: Record<string, "sending" | "sent">;
   /** 队列暂停原因：用户停止或本轮出错后不再自动发送，等用户点「继续」。 */
@@ -174,9 +196,9 @@ export interface AppState {
   /** 草稿会话切换工作目录。 */
   setDraftProject(projectPath: string): void;
   loadModels(agent: AgentKind, refresh?: boolean): Promise<void>;
-  send(text: string, images?: ImageInput[], files?: FileInput[]): Promise<boolean>;
+  send(text: string, images?: ImageInput[], files?: FileInput[], signal?: AbortSignal): Promise<boolean>;
   /** 把消息发给当前会话所在对比组的每个 CLI；正在运行的加入其队列。 */
-  sendGroup(text: string, images: ImageInput[], files: FileInput[]): Promise<boolean>;
+  sendGroup(text: string, images: ImageInput[], files: FileInput[], signal?: AbortSignal): Promise<boolean>;
   /** 运行中把消息加入当前会话的队列。 */
   enqueue(text: string, images: ImageInput[], files: FileInput[]): void;
   /** 运行中插话进当前回合；当前会话不能插话时加入队列。 */
@@ -426,6 +448,7 @@ export const useAppStore = create<AppState>((set, get) => {
     text: string,
     images: ImageInput[],
     files: FileInput[],
+    signal?: AbortSignal,
   ): Promise<boolean> => {
     const conv = get().conversations[viewId];
     if (!conv || (!text.trim() && images.length === 0 && files.length === 0)) return false;
@@ -438,33 +461,83 @@ export const useAppStore = create<AppState>((set, get) => {
     const models = get().models[conv.agent] ?? AGENTS[conv.agent].models;
     const selection = resolveModelSelection(conv.agent, models, conv.model, conv.effort);
     const effort = modelEfforts(models, selection.model).includes(selection.effort) ? selection.effort : "";
-    patchConversation(conv.viewId, {
+    const params = {
+      agent: conv.agent,
       sessionKey,
-      runState: "running",
-      runStartedAt: conv.runStartedAt ?? Date.now(),
-      error: undefined,
-      // 队列已清空时，上次停止 / 出错留下的暂停状态没有意义
-      ...(conv.queue.length === 0 ? { queuePaused: undefined } : {}),
-    });
-    try {
-      await hcode.invoke("chat:send", {
-        agent: conv.agent,
-        sessionKey,
-        ...(resumeSessionId ? { resumeSessionId } : {}),
-        projectPath: conv.projectPath,
-        text,
-        ...(images.length ? { images } : {}),
-        ...(files.length ? { files } : {}),
-        permissionMode: conv.permissionMode,
-        ...(selection.model ? { model: selection.model } : {}),
-        ...(effort ? { effort } : {}),
-        ...(conv.agent === "codex" ? { codexSpeed: conv.codexSpeed } : {}),
+      ...(resumeSessionId ? { resumeSessionId } : {}),
+      projectPath: conv.projectPath,
+      text,
+      ...(images.length ? { images } : {}),
+      ...(files.length ? { files } : {}),
+      permissionMode: conv.permissionMode,
+      ...(selection.model ? { model: selection.model } : {}),
+      ...(effort ? { effort } : {}),
+      ...(conv.agent === "codex" ? { codexSpeed: conv.codexSpeed } : {}),
+    };
+    const progressBridge = hcode as ProgressCapableBridge;
+    const trackUpload = Boolean(progressBridge.invokeWithProgress && images.length > 0);
+    if (trackUpload) {
+      const estimatedTotal = images.reduce(
+        (sum, image) => sum + image.data.length + image.mimeType.length + (image.name?.length ?? 0) + 32,
+        0,
+      );
+      // 远程端上传图片可能持续数秒，上传未完成前保持当前运行态，避免按钮过早切为“停止”而输入框卡住。
+      patchConversation(conv.viewId, {
+        error: undefined,
+        sendingUpload: {
+          phase: progressBridge.resources ? "connecting" : "uploading",
+          route: progressBridge.resources ? "direct" : "cloud",
+          loaded: 0,
+          total: estimatedTotal,
+          cancellable: true,
+          imageCount: images.length,
+          fileCount: files.length,
+        },
       });
+    } else {
+      patchConversation(conv.viewId, {
+        sessionKey,
+        runState: "running",
+        runStartedAt: conv.runStartedAt ?? Date.now(),
+        error: undefined,
+        // 队列已清空时，上次停止 / 出错留下的暂停状态没有意义
+        ...(conv.queue.length === 0 ? { queuePaused: undefined } : {}),
+      });
+    }
+    try {
+      if (trackUpload) {
+        await progressBridge.invokeWithProgress!(
+          "chat:send",
+          [params],
+          (progress) => {
+            patchConversation(conv.viewId, {
+              sendingUpload: { ...progress, imageCount: images.length, fileCount: files.length },
+            });
+          },
+          signal,
+        );
+        patchConversation(conv.viewId, {
+          sessionKey,
+          runState: "running",
+          runStartedAt: conv.runStartedAt ?? Date.now(),
+          sendingUpload: undefined,
+          error: undefined,
+          ...(conv.queue.length === 0 ? { queuePaused: undefined } : {}),
+        });
+      } else {
+        await hcode.invoke("chat:send", params);
+      }
       void notify(conv, "start", "任务正在执行");
       return true;
     } catch (error) {
+      const cancelled = signal?.aborted || (error instanceof DOMException && error.name === "AbortError");
+      if (trackUpload && cancelled) {
+        patchConversation(conv.viewId, { sendingUpload: undefined });
+        return false;
+      }
       const message = errorMessage(error);
       patchConversation(conv.viewId, {
+        sendingUpload: undefined,
         runState: "error",
         error: message,
         // 主进程没建起会话时丢掉 key，下次发送重新创建
@@ -1212,12 +1285,12 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
 
-    async send(text, images = [], files = []) {
+    async send(text, images = [], files = [], signal) {
       const { activeViewId } = get();
-      return activeViewId ? sendConversation(activeViewId, text, images, files) : false;
+      return activeViewId ? sendConversation(activeViewId, text, images, files, signal) : false;
     },
 
-    async sendGroup(text, images, files) {
+    async sendGroup(text, images, files, signal) {
       const active = activeConversation();
       if (!active) return false;
       const results = await Promise.all(groupOf(active).map(async (conv) => {
@@ -1225,7 +1298,7 @@ export const useAppStore = create<AppState>((set, get) => {
           enqueueConversation(conv.viewId, text, images, files);
           return true;
         }
-        return sendConversation(conv.viewId, text, images, files);
+        return sendConversation(conv.viewId, text, images, files, signal);
       }));
       return results.some(Boolean);
     },

@@ -7,7 +7,11 @@ export const HASH_SIZE = 32;
 export const BLOCK_PATH = "api/direct/block";
 export type RelayBlock = { id: string; relayId: string; offset: number; data: Uint8Array<ArrayBuffer> };
 export type RelayReceipt = { offset: number; path?: string };
-export type ExchangeBlock = (block: RelayBlock, signal: AbortSignal) => Promise<Uint8Array<ArrayBuffer> | RelayReceipt>;
+export type ExchangeBlock = (
+  block: RelayBlock,
+  signal: AbortSignal,
+  onUploadProgress?: (loaded: number, total: number) => void,
+) => Promise<Uint8Array<ArrayBuffer> | RelayReceipt>;
 const FRAME = 16 * 1024;
 export const DIRECT_LIMIT = 8 * 1024 ** 3;
 export const DIRECT_STUN = "stun:stun.cloudflare.com:3478";

@@ -86,3 +86,45 @@ it("未授权、校验失败、主动取消、旧许可均不回退", async () =
   await expect(transferWithFallback(old)).rejects.toThrow();
   expect(old.request).not.toHaveBeenCalled();
 });
+
+it("中继上传分块通过 inFlight 实时汇报块内进度，主机确认前绝不推进已确认断点", async () => {
+  const size = 1024;
+  const upload = new File([new Uint8Array(size)], "photo.heic");
+  const controller = new AbortController();
+  const request = vi.fn(async () => ({ relayId: "relay-1", offset: 0 }));
+  const progress = vi.fn();
+  const inFlight = vi.fn();
+  let resolveBlock!: (value: { offset: number; path: string }) => void;
+  const exchange = vi.fn((_block, _signal, onUploadProgress?: (loaded: number, total: number) => void) => {
+    onUploadProgress?.(512, 1024);
+    onUploadProgress?.(1024, 1024);
+    return new Promise<{ offset: number; path: string }>((resolve) => {
+      resolveBlock = resolve;
+    });
+  });
+  connect.mockRejectedValue(new DirectDisconnected());
+
+  const pending = transferWithFallback({
+    permit: { id: "file", name: "photo.heic", size, relay: true },
+    signal: controller.signal,
+    request,
+    exchange,
+    offset: 0,
+    upload,
+    preferRelay: false,
+    confirmed: false,
+    route: vi.fn(),
+    progress,
+    inFlight,
+  });
+
+  await vi.waitFor(() => expect(inFlight).toHaveBeenCalledTimes(2));
+  expect(inFlight).toHaveBeenNthCalledWith(1, 512, false);
+  expect(inFlight).toHaveBeenNthCalledWith(2, 1024, true);
+  // 主机尚未返回回执时，已确认断点仍停在 0，不会提前推进
+  expect(progress).toHaveBeenLastCalledWith(0);
+
+  resolveBlock({ offset: size, path: "/saved/photo.heic" });
+  await expect(pending).resolves.toBe("/saved/photo.heic");
+  expect(progress).toHaveBeenLastCalledWith(size);
+});

@@ -1,8 +1,8 @@
 // 远程操控：普通浏览器里没有 preload，window.hcode 改由 HTTP + SSE 实现。
 // 断线重连后先取活动会话列表，再逐个会话取快照覆盖本地内容；快照 seq 之前的事件丢弃，避免流式文字重复。
-import { ResourceClient } from "./remote/sessionClient";
+import { ResourceClient, type VisionUploadProgress } from "./remote/sessionClient";
 import { RESOURCE_READS } from "@hcode/shared/sessionResources";
-import { EVENT_CHANNELS, type EventChannel, type HCodeBridge, type InvokeChannel } from "@hcode/shared/ipc";
+import { EVENT_CHANNELS, type EventChannel, type HCodeBridge, type InvokeChannel, type InvokeMap } from "@hcode/shared/ipc";
 import { BLOCK_PATH, DIRECT_BLOCK, HASH_SIZE, type DirectCapability, type ExchangeBlock } from "@hcode/shared/directTransfer";
 import type { RemoteOnlyInvokeMap, RemoteSessionSnapshot } from "@hcode/shared/remoteControl";
 import type { ChatStateEvent, PermissionRequestEvent, SessionRef, SessionLoadResult, Settings, SettingsPatch } from "@hcode/shared/types";
@@ -33,6 +33,189 @@ const EMPTY_RESULTS: Partial<Record<InvokeChannel, unknown>> = {
 
 export class RemoteUnauthorizedError extends Error {}
 
+export interface StageAttachmentProgress {
+  phase: "uploading" | "saving";
+  loaded: number;
+  total: number;
+}
+
+export interface RemoteSubmitProgress {
+  phase: "connecting" | "uploading" | "processing";
+  route: "direct" | "cloud";
+  loaded: number;
+  total: number;
+  bytesPerSecond?: number;
+  cancellable: boolean;
+}
+
+/** 计算实时上传速率；通道切换时重置采样窗口，避免跨阶段失真。 */
+function createRateMeter() {
+  let since = performance.now();
+  let initial = 0;
+  let rate: number | undefined;
+  return {
+    reset(loaded = 0) {
+      since = performance.now();
+      initial = loaded;
+      rate = undefined;
+    },
+    sample(loaded: number) {
+      const now = performance.now();
+      if (now - since >= 400) {
+        rate = Math.max(0, loaded - initial) * 1000 / (now - since);
+        since = now;
+        initial = loaded;
+      }
+      return rate;
+    },
+  };
+}
+
+/**
+ * 经 XHR 提交 JSON 请求并回报上传字节进度。
+ * 请求体全部发出后进入主机处理态，忽略 userSignal 以免主机已开始执行却前端误取消；
+ * transportSignal（登出/断连）仍可随时中止。
+ */
+function postJsonWithProgress(
+  path: string,
+  body: unknown,
+  onUpload: (event: { loaded: number; total: number; done: boolean }) => void,
+  userSignal?: AbortSignal,
+  transportSignal?: AbortSignal,
+): Promise<unknown> {
+  if (typeof XMLHttpRequest === "undefined") {
+    const signal = userSignal && transportSignal
+      ? AbortSignal.any([userSignal, transportSignal])
+      : (userSignal ?? transportSignal);
+    const total = new TextEncoder().encode(JSON.stringify(body)).byteLength;
+    onUpload({ loaded: 0, total, done: false });
+    return post(path, body, signal).then((result) => {
+      onUpload({ loaded: total, total, done: true });
+      return result;
+    });
+  }
+  return new Promise((resolve, reject) => {
+    userSignal?.throwIfAborted();
+    transportSignal?.throwIfAborted();
+    const payload = JSON.stringify(body);
+    const estimatedTotal = new TextEncoder().encode(payload).byteLength;
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", path);
+    for (const [name, value] of Object.entries(HEADERS)) xhr.setRequestHeader(name, value);
+    xhr.responseType = "json";
+    let uploadDone = false;
+    let settled = false;
+    const cleanup = () => {
+      userSignal?.removeEventListener("abort", onUserAbort);
+      transportSignal?.removeEventListener("abort", onTransportAbort);
+    };
+    const finishReject = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+    const finishResolve = (value: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+    const onUserAbort = () => {
+      if (!uploadDone) xhr.abort();
+    };
+    const onTransportAbort = () => {
+      xhr.abort();
+    };
+    userSignal?.addEventListener("abort", onUserAbort, { once: true });
+    transportSignal?.addEventListener("abort", onTransportAbort, { once: true });
+    onUpload({ loaded: 0, total: estimatedTotal, done: false });
+    xhr.upload.onprogress = (event) => {
+      const total = event.lengthComputable && event.total > 0 ? event.total : estimatedTotal;
+      onUpload({ loaded: Math.min(total, event.loaded), total, done: false });
+    };
+    xhr.upload.onload = () => {
+      uploadDone = true;
+      onUpload({ loaded: estimatedTotal, total: estimatedTotal, done: true });
+    };
+    xhr.onload = () => {
+      const data = (xhr.response ?? {}) as { ok?: boolean; result?: unknown; error?: string };
+      if (xhr.status === 401 && path === "api/invoke") {
+        finishReject(new RemoteUnauthorizedError(data.error ?? "需要登录"));
+      } else if (xhr.status < 200 || xhr.status >= 300 || !data.ok) {
+        finishReject(new Error(data.error ?? `请求失败（${xhr.status}）`));
+      } else {
+        finishResolve(data.result);
+      }
+    };
+    xhr.onerror = () => finishReject(new Error("网络连接中断"));
+    xhr.onabort = () => {
+      const reason = transportSignal?.aborted
+        ? transportSignal.reason
+        : (userSignal?.reason ?? new DOMException("已取消发送", "AbortError"));
+      finishReject(reason);
+    };
+    xhr.send(payload);
+  });
+}
+
+/** 中继上传块走 XHR 以回报块内实时发送字节，不改变主机逐块校验与断点语义。 */
+function postRelayBlockWithProgress(
+  block: { id: string; relayId: string; offset: number; data: Uint8Array<ArrayBuffer> },
+  signal: AbortSignal,
+  onUploadProgress: (loaded: number, total: number) => void,
+): Promise<Uint8Array<ArrayBuffer> | { offset: number; path?: string }> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const total = block.data.byteLength;
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", BLOCK_PATH);
+    xhr.timeout = 90_000;
+    xhr.responseType = "arraybuffer";
+    for (const [name, value] of Object.entries(HEADERS)) xhr.setRequestHeader(name, value);
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.setRequestHeader("X-HCode-File", block.id);
+    xhr.setRequestHeader("X-HCode-Relay", block.relayId);
+    xhr.setRequestHeader("X-HCode-Offset", String(block.offset));
+    const onAbort = () => xhr.abort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    const cleanup = () => signal.removeEventListener("abort", onAbort);
+    xhr.upload.onprogress = (event) => {
+      const denom = event.lengthComputable && event.total > 0 ? event.total : total;
+      onUploadProgress(Math.min(denom, event.loaded), denom);
+    };
+    xhr.upload.onload = () => {
+      onUploadProgress(total, total);
+    };
+    xhr.onload = () => {
+      cleanup();
+      const contentType = xhr.getResponseHeader("content-type") ?? "";
+      const buffer = xhr.response instanceof ArrayBuffer ? xhr.response : new ArrayBuffer(0);
+      if (xhr.status >= 200 && xhr.status < 300 && contentType.startsWith("application/octet-stream")) {
+        if (buffer.byteLength > DIRECT_BLOCK + HASH_SIZE) {
+          reject(new Error("中继响应超限"));
+          return;
+        }
+        resolve(new Uint8Array(buffer));
+        return;
+      }
+      let data: { ok?: boolean; result?: { offset?: unknown; path?: string }; error?: string } | null = null;
+      try {
+        data = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer)));
+      } catch { data = null; }
+      if (xhr.status < 200 || xhr.status >= 300 || !data?.ok || !Number.isSafeInteger(data.result?.offset)) {
+        reject(new Error(data?.error ?? "中继请求失败，请检查网络和登录状态"));
+        return;
+      }
+      resolve(data.result as { offset: number; path?: string });
+    };
+    xhr.onerror = () => { cleanup(); reject(new Error("中继请求失败，请检查网络和登录状态")); };
+    xhr.ontimeout = () => { cleanup(); reject(new Error("中继上传超时，请重试")); };
+    xhr.onabort = () => { cleanup(); reject(signal.reason ?? new DOMException("已取消上传", "AbortError")); };
+    xhr.send(block.data);
+  });
+}
+
 async function post(path: string, body: unknown, signal?: AbortSignal, onCapability?: (value?: DirectCapability) => void): Promise<unknown> {
   const response = await fetch(path, { method: "POST", headers: HEADERS, credentials: "same-origin", body: JSON.stringify(body), signal });
   const data = await response.json().catch(() => ({})) as { ok?: boolean; result?: unknown; error?: string; directFiles?: DirectCapability };
@@ -44,14 +227,27 @@ async function post(path: string, body: unknown, signal?: AbortSignal, onCapabil
 }
 
 /** 附件暂存走同一个 invoke 接口；fetch 拿不到上传进度，这里改用 XHR。 */
-function stageAttachment(file: { name: string; data: string }, onProgress: (ratio: number) => void, signal?: AbortSignal): Promise<string> {
+function stageAttachment(
+  file: { name: string; data: string },
+  onProgress: (progress: StageAttachmentProgress) => void,
+  signal?: AbortSignal,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
+    const payload = JSON.stringify({ channel: "fs:stageAttachment", args: [file] });
+    const estimatedTotal = new TextEncoder().encode(payload).byteLength;
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "api/invoke");
     for (const [name, value] of Object.entries(HEADERS)) xhr.setRequestHeader(name, value);
     xhr.responseType = "json";
-    xhr.upload.onprogress = (event) => { if (event.lengthComputable) onProgress(event.loaded / event.total); };
+    onProgress({ phase: "uploading", loaded: 0, total: estimatedTotal });
+    xhr.upload.onprogress = (event) => {
+      const total = event.lengthComputable && event.total > 0 ? event.total : estimatedTotal;
+      onProgress({ phase: "uploading", loaded: Math.min(total, event.loaded), total });
+    };
+    xhr.upload.onload = () => {
+      onProgress({ phase: "saving", loaded: estimatedTotal, total: estimatedTotal });
+    };
     xhr.onload = () => {
       const data = (xhr.response ?? {}) as { ok?: boolean; result?: unknown; error?: string };
       if (xhr.status === 401) {
@@ -66,7 +262,7 @@ function stageAttachment(file: { name: string; data: string }, onProgress: (rati
     xhr.onerror = () => reject(new Error("网络连接中断"));
     xhr.onabort = () => reject(signal?.reason ?? new DOMException("已取消上传", "AbortError"));
     signal?.addEventListener("abort", () => xhr.abort(), { once: true });
-    xhr.send(JSON.stringify({ channel: "fs:stageAttachment", args: [file] }));
+    xhr.send(payload);
   });
 }
 
@@ -107,6 +303,12 @@ export function createRemoteBridge(): HCodeBridge & {
   loadEarlier(ref: SessionRef, beforeRowId: number): Promise<SessionLoadResult>;
   setViewedSessions(keys: string[]): void;
   stageAttachment: typeof stageAttachment;
+  invokeWithProgress<K extends "chat:send" | "chat:steer">(
+    channel: K,
+    args: InvokeMap[K][0],
+    onProgress: (progress: RemoteSubmitProgress) => void,
+    signal?: AbortSignal,
+  ): Promise<InvokeMap[K][1]>;
   readonly directFiles?: DirectCapability;
   readonly resources?: ResourceClient;
   readonly directSignal: AbortSignal;
@@ -392,10 +594,83 @@ export function createRemoteBridge(): HCodeBridge & {
     async refreshHistory(ref, firstRowId) { return await call("sessions:refresh", [ref, firstRowId]) as SessionLoadResult; },
     remote: true,
     stageAttachment,
+    async invokeWithProgress(channel, args, onProgress, signal) {
+      const transportSignal = directController?.signal;
+      const meter = createRateMeter();
+      try {
+        const client = resources;
+        if (client) {
+          const visionSignal = signal && transportSignal
+            ? AbortSignal.any([signal, transportSignal])
+            : (signal ?? transportSignal);
+          let lastTotal = 0;
+          const onVisionProgress = (progress: VisionUploadProgress) => {
+            lastTotal = progress.total;
+            if (progress.phase === "connecting") {
+              meter.reset(0);
+              onProgress({
+                phase: "connecting",
+                route: "direct",
+                loaded: 0,
+                total: progress.total,
+                cancellable: true,
+              });
+              return;
+            }
+            if (progress.loaded === 0 && progress.phase === "uploading") meter.reset(0);
+            const bytesPerSecond = progress.phase === "uploading" ? meter.sample(progress.loaded) : undefined;
+            onProgress({
+              phase: progress.phase,
+              route: "direct",
+              loaded: progress.loaded,
+              total: progress.total,
+              bytesPerSecond,
+              cancellable: progress.cancellable,
+            });
+          };
+          const staged = await client.vision(channel, args, visionSignal, onVisionProgress);
+          if (staged) {
+            onProgress({
+              phase: "processing",
+              route: "direct",
+              loaded: lastTotal,
+              total: lastTotal,
+              cancellable: false,
+            });
+            // 图片已暂存并进入最终提交，只受会话断连控制，不再响应用户取消避免状态错位。
+            return await post("api/invoke", { channel, ...staged, args: staged.args }, transportSignal) as never;
+          }
+        }
+        signal?.throwIfAborted();
+        meter.reset(0);
+        return await postJsonWithProgress(
+          "api/invoke",
+          { channel, args },
+          ({ loaded, total, done }) => {
+            onProgress({
+              phase: done ? "processing" : "uploading",
+              route: "cloud",
+              loaded,
+              total,
+              bytesPerSecond: done ? undefined : meter.sample(loaded),
+              cancellable: !done,
+            });
+          },
+          signal,
+          transportSignal,
+        ) as never;
+      } catch (error) {
+        if (error instanceof RemoteUnauthorizedError) location.reload();
+        throw error;
+      }
+    },
     get directFiles() { return capability; },
     get directSignal() { return (directController ??= new AbortController()).signal; },
-    async exchangeBlock(block, signal) {
+    async exchangeBlock(block, signal, onUploadProgress) {
       if (!capability) throw new Error("当前连接不支持文件中继");
+      if (block.data.byteLength > 0 && onUploadProgress && typeof XMLHttpRequest !== "undefined") {
+        return postRelayBlockWithProgress(block, signal, onUploadProgress);
+      }
       const response = await fetch(BLOCK_PATH, {
         method: "POST", credentials: "same-origin", signal: AbortSignal.any([signal, AbortSignal.timeout(90_000)]),
         headers: {
