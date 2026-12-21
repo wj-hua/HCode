@@ -2,6 +2,7 @@
 import { BackgroundInvocations, batchResult, invocationResult, type AcceptInvocation, type BackgroundJob } from './backgroundInvocations.js';
 import { randomUUID } from 'node:crypto';
 import type { ChatSendParams } from '../../shared/types.js';
+import type { SessionParentLink } from '../../shared/sessionHierarchy.js';
 import { CALL_AGENT_TOOL, CALL_AGENTS_TOOL, LIST_AGENT_TARGETS_TOOL, LIST_AGENT_INVOCATIONS_TOOL, INVOCATION_LIMITS, invocationBelongsToSource, type AgentInvocation, type InvocationAgent, type InvocationWriteScope, type ParallelInvocationTask } from '../../shared/agentInvocation.js';
 import type { SessionExecutionService } from '../sessions/sessionExecutionService.js';
 import type { HostedRuntime } from '../sessions/researchRuntime.js';
@@ -30,6 +31,9 @@ export class AgentInvocationService {
   private readonly jobs = new Map<string, BackgroundJob>();
   private readonly active = new Map<string, { call: AgentInvocation; abort: AbortController }>();
   private readonly batchProjects = new Set<string>();
+  /** 仅用于侧边栏父子索引读取；首次按需从磁盘加载，后续随 publish 增量同步。 */
+  private recordCache: Map<string, AgentInvocation> | null = null;
+  private loadingRecordCache: Promise<Map<string, AgentInvocation>> | null = null;
   constructor(private readonly repository: InvocationRepository, private readonly execution: SessionExecutionService, private readonly emit: (call: AgentInvocation) => void, private readonly defaultModel: (agent: InvocationAgent) => string, private readonly agents: AgentRegistry) {}
 
   /** 绑定本次普通回合；子会话不继承此闭包，避免递归派发和跨会话调用。 */
@@ -169,7 +173,50 @@ export class AgentInvocationService {
     await this.publish(call);
     return invocationResult(call);
   }
-  private async publish(call: AgentInvocation) { const snapshot = structuredClone(call); await this.repository.save(snapshot); this.emit(snapshot); }
+  private async publish(call: AgentInvocation) {
+    if (!call.source.resumeSessionId) {
+      const native = this.execution.nativeSessionId(call.source.sessionKey, call.source.agent);
+      if (native) call.source = { ...call.source, resumeSessionId: native };
+    }
+    const snapshot = structuredClone(call);
+    await this.repository.save(snapshot);
+    this.recordCache?.set(snapshot.id, snapshot);
+    this.emit(snapshot);
+  }
+  private async cachedRecords(): Promise<Map<string, AgentInvocation>> {
+    if (this.recordCache) return this.recordCache;
+    if (!this.loadingRecordCache) {
+      this.loadingRecordCache = this.repository.list().then(records => {
+        const map = new Map(records.map(record => [record.id, record]));
+        for (const [id, entry] of this.active) map.set(id, structuredClone(entry.call));
+        this.recordCache = map;
+        return map;
+      }).finally(() => { this.loadingRecordCache = null; });
+    }
+    return this.loadingRecordCache;
+  }
+  /** 导出所有已落盘且具备主/子原生身份的委派关联，供侧边栏折叠归组。 */
+  async sessionParentLinks(): Promise<SessionParentLink[]> {
+    this.pruneSettled();
+    const records = await this.cachedRecords();
+    const links: SessionParentLink[] = [];
+    for (const saved of records.values()) {
+      const current = this.active.get(saved.id)?.call;
+      const call = current ?? saved;
+      const parentSessionId = call.source.resumeSessionId ?? this.execution.nativeSessionId(call.source.sessionKey, call.source.agent);
+      if (!call.nativeSessionId || !parentSessionId) continue;
+      const status = current ? current.status : (saved.status === 'running' || saved.status === 'stopping' ? 'interrupted' : saved.status);
+      links.push({
+        childAgent: call.input.agent,
+        childSessionId: call.nativeSessionId,
+        parentAgent: call.source.agent,
+        parentSessionId,
+        status,
+        updatedAt: call.createdAt,
+      });
+    }
+    return links;
+  }
   private continuationBusy(call: AgentInvocation) {
     this.pruneSettled();
     return !this.execution.isIdle(call.sessionKey) || [...this.active.values()].some(entry => entry.call.id === call.id || Boolean(call.nativeSessionId && entry.call.input.agent === call.input.agent && entry.call.nativeSessionId === call.nativeSessionId));

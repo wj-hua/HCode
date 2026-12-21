@@ -1,7 +1,7 @@
-// 项目与最近分栏复用同一会话行，打开、运行状态和上下文菜单都跟随原会话。
+// 项目与最近分栏复用同一会话行，打开、运行状态、子会话折叠和上下文菜单都跟随原会话。
 import { presentationTitle } from "@hcode/shared/collaborationPresentation";
 import { usePresentationStore } from "../collaboration/presentationStore";
-import { LoaderIcon, PinIcon, PinOffIcon, SquareTerminalIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, LoaderIcon, PinIcon, PinOffIcon, SquareTerminalIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SessionSummary } from "@hcode/shared/types";
 import { sessionPinKey } from "@hcode/shared/sessionPins";
@@ -31,7 +31,18 @@ import { conversationToMarkdown, markdownFileName } from "../exportMarkdown";
 import { formatCompactRelativeTime } from "../format";
 import { errorMessage, useAppStore } from "../store/appStore";
 
-export function SessionItem({ session, projectName }: { session: SessionSummary; projectName?: string }) {
+interface SessionItemProps {
+  session: SessionSummary;
+  projectName?: string;
+  /** 搜索过滤时可传入命中的子会话集合；省略时默认展示 session.childSessions。 */
+  childSessions?: SessionSummary[];
+  /** 搜索命中子会话时强制展开子列表。 */
+  forceExpanded?: boolean;
+  /** 作为嵌套子会话渲染，不递归展开下一层。 */
+  nested?: boolean;
+}
+
+export function SessionItem({ session, projectName, childSessions, forceExpanded = false, nested = false }: SessionItemProps) {
   const entries = usePresentationStore(state => state.entries);
   const displayTitle = presentationTitle(session.title, { agent: session.agent, projectPath: session.projectPath, sessionId: session.id }, entries);
   const openSession = useAppStore((state) => state.openSession);
@@ -45,13 +56,51 @@ export function SessionItem({ session, projectName }: { session: SessionSummary;
   const isActive = useAppStore(
     (state) => state.activeViewId !== null && state.activeViewId === conversation?.viewId,
   );
+  const children = nested ? [] : (childSessions ?? session.childSessions ?? []);
+  const hasChildren = children.length > 0;
+  const hasActiveChild = useAppStore((state) => {
+    if (!hasChildren || !state.activeViewId) return false;
+    const active = state.conversations[state.activeViewId];
+    if (!active?.sessionId) return false;
+    return children.some(
+      (child) => child.agent === active.agent && child.id === active.sessionId && child.projectPath === active.projectPath,
+    );
+  });
+  const childBadge = useAppStore((state): "approval" | "running" | null => {
+    if (!hasChildren) return null;
+    let foundRunning = false;
+    for (const child of children) {
+      if (child.invocationStatus === "running" || child.invocationStatus === "stopping") {
+        foundRunning = true;
+      }
+      const childConv = Object.values(state.conversations).find(
+        (conv) => conv.agent === child.agent && conv.sessionId === child.id && conv.projectPath === child.projectPath,
+      );
+      if (childConv?.runState === "awaitingApproval") return "approval";
+      if (childConv?.runState === "running" || childConv?.backgroundTasks) foundRunning = true;
+    }
+    return foundRunning ? "running" : null;
+  });
+
   const [renaming, setRenaming] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [childrenExpanded, setChildrenExpanded] = useState(false);
 
+  // 切换到某个子会话时自动展开所属主会话，仍允许用户之后手动收起。
+  useEffect(() => {
+    if (hasActiveChild) setChildrenExpanded(true);
+  }, [hasActiveChild]);
+
+  const childrenOpen = hasChildren && (forceExpanded || childrenExpanded);
   const runState = conversation?.runState;
+  const invocationActive = session.invocationStatus === "running" || session.invocationStatus === "stopping";
   const indicator =
-    runState === "awaitingApproval" ? "approval" : runState === "running" || conversation?.backgroundTasks ? "running" : null;
-  // Codex 只能归档；运行中（HCode 或终端里）的会话不能删除，否则 CLI 会继续写会话文件
+    runState === "awaitingApproval"
+      ? "approval"
+      : runState === "running" || conversation?.backgroundTasks || invocationActive
+        ? "running"
+        : null;
+  // Codex 只能归档；运行中（HCode、跨 AI 委派或终端里）的会话不能删除，否则 CLI 会继续写会话文件
   const deleteLabel = session.agent === "codex" ? "归档" : "删除";
   const deleteDisabled = indicator !== null || session.activeInTerminal === true;
 
@@ -75,10 +124,11 @@ export function SessionItem({ session, projectName }: { session: SessionSummary;
   };
 
   return (
-    <>
+    <li className="list-none">
       <ContextMenu>
         <ContextMenuTrigger asChild>
-          <li
+          <div
+            role="button"
             data-task-item-key={session.id}
             aria-current={isActive ? "page" : undefined}
             tabIndex={0}
@@ -91,13 +141,14 @@ export function SessionItem({ session, projectName }: { session: SessionSummary;
               }
             }}
             className={cn(
-              "group/task-item flex cursor-pointer items-center gap-2 rounded-lg py-1 pl-2.5 pr-1 transition-[background-color,border-color,box-shadow] focus-visible:ring-2 focus-visible:ring-ring",
+              "group/task-item flex cursor-pointer items-center gap-2 rounded-lg transition-[background-color,border-color,box-shadow] focus-visible:ring-2 focus-visible:ring-ring",
+              nested ? "py-0.5 pl-1.5 pr-1" : "py-1 pl-2.5 pr-1",
               isActive ? "bg-selected" : "hover:bg-surface-hover",
             )}
           >
             <div className="relative flex size-4 shrink-0 items-center justify-center">
               {indicator === "running" ? (
-                <LoaderIcon className="size-4 animate-spin text-foreground-subtle" />
+                <LoaderIcon className={cn("animate-spin text-foreground-subtle", nested ? "size-3.5" : "size-4")} />
               ) : indicator === "approval" ? (
                 <span className="h-1.5 w-1.5 rounded-full bg-warning" title="等待审批" />
               ) : conversation?.unread ? (
@@ -112,8 +163,8 @@ export function SessionItem({ session, projectName }: { session: SessionSummary;
               ) : null}
             </div>
             <div className="flex min-w-0 flex-1 flex-col">
-              <div className="flex min-w-0 items-center gap-2">
-                <div className="relative flex h-6 min-w-0 flex-1 items-center gap-1.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <div className={cn("relative flex min-w-0 flex-1 items-center gap-1.5", nested ? "h-5.5" : "h-6")}>
                   {renaming ? (
                     <RenameInput
                       initial={session.title}
@@ -123,14 +174,57 @@ export function SessionItem({ session, projectName }: { session: SessionSummary;
                       }}
                     />
                   ) : (
-                    <TaskTitleOverflowText className="text-ui-base text-foreground">
+                    <TaskTitleOverflowText className={nested ? "text-ui-sm text-foreground/90" : "text-ui-base text-foreground"}>
                       {displayTitle}
                     </TaskTitleOverflowText>
                   )}
                 </div>
                 {!renaming ? (
                   <span className="mr-0.5 flex shrink-0 items-center gap-1.5 text-ui-sm text-foreground-subtle">
-                    {/* 左侧 16px 槽只放状态（与 ZCode 一致，空闲时留空以体现层级）；CLI 徽标归入右侧元信息。 */}
+                    {/* 左侧 16px 槽只放状态（与 ZCode 一致，空闲时留空以体现层级）；折叠开关与 CLI 徽标归入右侧元信息。 */}
+                    {hasChildren ? (
+                      <button
+                        type="button"
+                        aria-expanded={childrenOpen}
+                        aria-label={childrenOpen ? `收起 ${children.length} 个子会话` : `展开 ${children.length} 个子会话`}
+                        title={
+                          childBadge === "approval"
+                            ? `${children.length} 个子会话（等待审批）`
+                            : childBadge === "running"
+                              ? `${children.length} 个子会话（运行中）`
+                              : `${children.length} 个子会话`
+                        }
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setChildrenExpanded((open) => !open);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+                        }}
+                        className={cn(
+                          "inline-flex h-5 shrink-0 items-center gap-0.5 rounded px-1 text-ui-xs tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          childrenOpen
+                            ? "bg-surface-hover text-foreground"
+                            : "text-foreground-subtle hover:bg-surface-hover hover:text-foreground",
+                        )}
+                      >
+                        {childrenOpen ? (
+                          <ChevronDownIcon className="size-3 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <ChevronRightIcon className="size-3 shrink-0" aria-hidden="true" />
+                        )}
+                        <span>{children.length}</span>
+                        {childBadge ? (
+                          <span
+                            className={cn(
+                              "ml-0.5 size-1.5 rounded-full",
+                              childBadge === "approval" ? "bg-warning" : "bg-primary animate-pulse motion-reduce:animate-none",
+                            )}
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                      </button>
+                    ) : null}
                     {pinned ? (
                       <span title="已置顶" aria-label="已置顶">
                         <PinIcon aria-hidden="true" className="size-3 text-foreground-subtlest" />
@@ -141,11 +235,11 @@ export function SessionItem({ session, projectName }: { session: SessionSummary;
                   </span>
                 ) : null}
               </div>
-              {projectName && (
+              {projectName && !nested && (
                 <span className="truncate text-ui-xs text-foreground-subtle" title={session.projectPath}>{projectName}</span>
               )}
             </div>
-          </li>
+          </div>
         </ContextMenuTrigger>
         <ContextMenuContent className="min-w-44">
           {isRemote ? <>
@@ -154,10 +248,12 @@ export function SessionItem({ session, projectName }: { session: SessionSummary;
             </ContextMenuItem>
             <ContextMenuItem onSelect={() => void exportMarkdown("copy")}>复制为 Markdown</ContextMenuItem>
           </> : <>
-          <ContextMenuItem onSelect={() => void setSessionPinned(session, !pinned)}>
-            {pinned ? <PinOffIcon /> : <PinIcon />}
-            {pinned ? "取消置顶" : "置顶"}
-          </ContextMenuItem>
+          {!nested ? (
+            <ContextMenuItem onSelect={() => void setSessionPinned(session, !pinned)}>
+              {pinned ? <PinOffIcon /> : <PinIcon />}
+              {pinned ? "取消置顶" : "置顶"}
+            </ContextMenuItem>
+          ) : null}
           <ContextMenuItem onSelect={() => setRenaming(true)}>重命名</ContextMenuItem>
           <ContextMenuItem onSelect={() => void hcode.invoke("app:copyText", session.id)}>
             复制会话 ID
@@ -181,6 +277,16 @@ export function SessionItem({ session, projectName }: { session: SessionSummary;
           </>}
         </ContextMenuContent>
       </ContextMenu>
+      {childrenOpen ? (
+        <ul
+          aria-label={`${displayTitle} 的子会话`}
+          className="ml-4 mt-0.5 space-y-0.5 border-l border-border/60 pl-1.5"
+        >
+          {children.map((child) => (
+            <SessionItem key={sessionPinKey(child)} session={child} nested />
+          ))}
+        </ul>
+      ) : null}
       <AlertDialog open={confirmingDelete} onOpenChange={setConfirmingDelete}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -199,7 +305,7 @@ export function SessionItem({ session, projectName }: { session: SessionSummary;
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </>
+    </li>
   );
 }
 

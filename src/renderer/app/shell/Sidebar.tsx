@@ -1,5 +1,6 @@
 // 侧边栏组合最近会话、项目列表与非项目对话。行样式照 ZCode WorkspaceSidebarItem / TaskListItem。
 import { groupCollaborationSessions, presentationTitle, collaborationGroupMatchesQuery } from "@hcode/shared/collaborationPresentation";
+import { flattenSessionHierarchy } from "@hcode/shared/sessionHierarchy";
 import { usePresentationStore } from "../collaboration/presentationStore";
 import {
   FolderIcon,
@@ -89,7 +90,7 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }) {
       (project) =>
         project.name.toLowerCase().includes(query) ||
         project.path.toLowerCase().includes(query) ||
-        (sessions[project.path] ?? []).some(session => presentationTitle(session.title, { agent: session.agent, projectPath: session.projectPath, sessionId: session.id }, presentationEntries).toLowerCase().includes(query)) ||
+        flattenSessionHierarchy(sessions[project.path] ?? []).some(session => presentationTitle(session.title, { agent: session.agent, projectPath: session.projectPath, sessionId: session.id }, presentationEntries).toLowerCase().includes(query)) ||
         groupCollaborationSessions(sessions[project.path] ?? [], presentationEntries, project.path).groups.some(group => collaborationGroupMatchesQuery(group, query)),
     );
   }, [projects, query, sessions, presentationEntries]);

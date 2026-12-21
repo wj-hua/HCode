@@ -1,6 +1,7 @@
 // 工作区索引：用户项目与应用管理的对话目录分别归类，会话提供活动时间和数量。
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
+import { sessionActivityTime } from "../shared/sessionHierarchy.js";
 import type { Project, SessionSummary } from "../shared/types.js";
 import type { AppStore } from "./appStore.js";
 
@@ -35,13 +36,13 @@ export function buildProjects(sessions: readonly SessionSummary[], store: AppSto
   for (const session of sessions) {
     const project = session.projectPath === conversationPath ? conversation : byPath.get(session.projectPath);
     if (!project) continue;
-    project.sessionCount += 1;
-    project.lastActiveAt = Math.max(project.lastActiveAt, session.updatedAt);
+    project.sessionCount += 1 + (session.childSessions?.length ?? 0);
+    project.lastActiveAt = Math.max(project.lastActiveAt, sessionActivityTime(session));
     visible.push({ project, session });
   }
 
   // 共用项目索引的一次读取，折叠项目也能入选；桌面和远程侧栏都只传全局前十条摘要。
-  visible.sort((left, right) => right.session.updatedAt - left.session.updatedAt);
+  visible.sort((left, right) => sessionActivityTime(right.session) - sessionActivityTime(left.session));
   for (const { project, session } of visible.slice(0, RECENT_SESSION_LIMIT)) {
     (project.recentSessions ??= []).push(session);
   }

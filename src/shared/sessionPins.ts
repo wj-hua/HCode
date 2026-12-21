@@ -1,3 +1,4 @@
+import { sessionActivityTime } from "./sessionHierarchy.js";
 import type { SessionSummary } from "./types.js";
 
 export function sessionPinKey(session: Pick<SessionSummary, "agent" | "id">): string {
@@ -11,6 +12,6 @@ export function sortSessionsWithPins(
 ): SessionSummary[] {
   const pinned = new Set(pinnedSessions);
   return [...sessions].sort((a, b) =>
-    Number(pinned.has(sessionPinKey(b))) - Number(pinned.has(sessionPinKey(a))) || b.updatedAt - a.updatedAt,
+    Number(pinned.has(sessionPinKey(b))) - Number(pinned.has(sessionPinKey(a))) || sessionActivityTime(b) - sessionActivityTime(a),
   );
 }

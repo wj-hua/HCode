@@ -78,3 +78,28 @@ it("最近会话按最后活动跨工作区取十条，同时保留各项目完�
   ]);
   expect(projects.find((project) => project.path === projectPath)?.sessionCount).toBe(history.length);
 });
+
+it("带嵌套子会话的主会话在最近列表中只占一条名额，并按子会话最新活动时间排序与计数", async () => {
+  const directory = await createDataDirectory();
+  const workspace = new ConversationWorkspace(directory);
+  const store = new AppStore(directory);
+  const projectPath = join(directory, "project");
+  store.updateProjects((preferences) => ({ ...preferences, manual: [projectPath], ordered: true }));
+
+  const child: SessionSummary = {
+    id: "child-1", agent: "claude", projectPath, title: "子会话", createdAt: 1, updatedAt: 50, invocationStatus: "running",
+  };
+  const parent: SessionSummary = {
+    id: "parent-1", agent: "agy", projectPath, title: "主会话", createdAt: 1, updatedAt: 10, childSessions: [child],
+  };
+  const newerOther: SessionSummary = {
+    id: "other-1", agent: "codex", projectPath, title: "普通会话", createdAt: 1, updatedAt: 30,
+  };
+
+  const projects = buildProjects([newerOther, parent], store, workspace.path);
+  const project = projects.find((item) => item.path === projectPath);
+  expect(project?.sessionCount).toBe(3);
+  expect(project?.lastActiveAt).toBe(50);
+  expect(project?.recentSessions?.map((item) => item.id)).toEqual(["parent-1", "other-1"]);
+  expect(project?.recentSessions?.[0]?.childSessions).toEqual([child]);
+});

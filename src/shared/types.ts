@@ -118,6 +118,10 @@ export interface SessionSummary {
   gitBranch?: string;
   /** 这个会话正开在某个终端里的 claude 进程中（继续发送可能与之冲突）。 */
   activeInTerminal?: boolean;
+  /** 归属在该主会话下的跨 AI 委派子会话（按最近活跃时间倒序）。 */
+  childSessions?: SessionSummary[];
+  /** 作为跨 AI 委派子会话时的最新调用状态。 */
+  invocationStatus?: "running" | "stopping" | "succeeded" | "failed" | "cancelled" | "interrupted";
 }
 
 export interface SessionSearchResult {

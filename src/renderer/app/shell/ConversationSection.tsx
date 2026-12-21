@@ -2,6 +2,7 @@
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 import type { Project } from "@hcode/shared/types";
+import { matchSessionWithChildren } from "@hcode/shared/sessionHierarchy";
 import { sortSessionsWithPins } from "@hcode/shared/sessionPins";
 import { Button } from "@/components/ui/button.js";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.js";
@@ -20,8 +21,12 @@ export function ConversationSection({ workspace, query }: { workspace: Project; 
   const newConversation = useAppStore((state) => state.workOutsideProject);
   const pending = useAppStore((state) => state.conversationWorkspacePending);
   const pins = useAppStore((state) => state.settings.pinnedSessions);
-  const matching = (sessions ?? []).filter((session) => !query || session.title.toLowerCase().includes(query) || workspace.name.includes(query));
-  const sorted = sortSessionsWithPins(matching, pins);
+  const sorted = sortSessionsWithPins(sessions ?? [], pins);
+  const matching = sorted.flatMap((session) => {
+    const match = matchSessionWithChildren(session, query, (target) => target.title, workspace.name);
+    if (!match.matched) return [];
+    return [{ session, visibleChildren: match.visibleChildren, matchedChild: match.matchedChild }];
+  });
 
   return (
     <section aria-label="对话" className="group/purpose-section relative pb-3">
@@ -45,13 +50,20 @@ export function ConversationSection({ workspace, query }: { workspace: Project; 
             </div>
           ) : !sessions ? (
             <div role="status" className="px-3 py-2 text-ui-base text-foreground-subtle">读取对话中…</div>
-          ) : sorted.length === 0 ? (
+          ) : matching.length === 0 ? (
             <div className="px-3 py-2 text-ui-base text-foreground-subtle">{query ? "没有匹配的对话" : "尚无对话"}</div>
           ) : null}
           <ul className="space-y-0.5">
-            {sorted.slice(0, limit).map((session) => <SessionItem key={`${session.agent}:${session.id}`} session={session} />)}
+            {matching.slice(0, limit).map(({ session, visibleChildren, matchedChild }) => (
+              <SessionItem
+                key={`${session.agent}:${session.id}`}
+                session={session}
+                childSessions={visibleChildren}
+                forceExpanded={matchedChild}
+              />
+            ))}
           </ul>
-          {sorted.length > limit ? (
+          {matching.length > limit ? (
             <button type="button" className="px-3 py-1 text-ui-base text-foreground-subtlest hover:text-foreground" onClick={() => setLimit((value) => value + PAGE_SIZE)}>显示更多</button>
           ) : null}
         </CollapsibleContent>
