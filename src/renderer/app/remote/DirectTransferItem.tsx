@@ -1,10 +1,11 @@
 // 上传和下载共用的单文件进度与操作。中继确认必须由用户触发，切换通道由队列负责。
+import type { CSSProperties } from "react";
 import { CloudIcon, HardDriveDownloadIcon, PauseIcon, PlayIcon, RotateCcwIcon, XIcon, ZapIcon } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import type { DirectItem } from "./useDirectFiles";
 import { calcDirectProgress, formatByteSize, formatTransferRate, getPhasePresentation, PhaseIcon, RouteBadge,
-  type DirectTransferDirection } from "./DirectTransferStatus";
+  visibleTransferredBytes, type DirectTransferDirection } from "./DirectTransferStatus";
 
 export interface DirectTransferCardProps {
   item: DirectItem;
@@ -149,13 +150,16 @@ function RelayConfirmation({ item, direction, onResume, onCancel, onConfirmRelay
 export function DirectTransferItem(props: DirectTransferCardProps) {
   const { item, direction, targetLabel, onSave, className } = props;
   const percent = calcDirectProgress(item);
-  const view = getPhasePresentation(item.phase, direction, percent, item.route);
+  const shownBytes = visibleTransferredBytes(item);
+  const awaitingFinalReceipt = Boolean(item.awaitingReceipt && item.size > 0 && shownBytes >= item.size);
+  const view = getPhasePresentation(item.phase, direction, percent, item.route, awaitingFinalReceipt);
   const actionVerb = direction === "upload" ? "上传" : "下载";
-  const sizeDetail = item.size > 0 ? `${formatByteSize(item.transferred)} / ${formatByteSize(item.size)}` : null;
+  const sizeDetail = item.size > 0 ? `${formatByteSize(shownBytes)} / ${formatByteSize(item.size)}` : null;
   const rateText = item.phase === "transferring" ? formatTransferRate(item.bytesPerSecond) : null;
   const isConfirmRelay = item.phase === "confirmRelay";
   const showRouteBadge = item.phase === "transferring" || item.phase === "paused" || item.phase === "verifying";
   const showSave = direction === "download" && item.phase === "ready" && Boolean(onSave);
+  const indeterminate = item.phase === "connecting" || awaitingFinalReceipt;
 
   return (
     <div
@@ -204,23 +208,13 @@ export function DirectTransferItem(props: DirectTransferCardProps) {
         </p>
       ) : null}
 
-      <div
-        role="progressbar"
+      <progress
         aria-label={`${item.name} ${actionVerb}进度`}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
-        className="h-1 w-full overflow-hidden rounded-full bg-surface"
-      >
-        <div
-          className={cn(
-            "h-full rounded-full transition-[width] duration-200 motion-reduce:transition-none",
-            view.barClass,
-            item.phase === "connecting" && "w-1/3 animate-pulse motion-reduce:animate-none",
-          )}
-          style={item.phase === "connecting" ? undefined : { width: `${percent}%` }}
-        />
-      </div>
+        value={indeterminate ? undefined : percent}
+        max={100}
+        className="hcode-progress h-1.5 w-full"
+        style={{ "--progress-bar-fill": view.barFill } as CSSProperties}
+      />
     </div>
   );
 }

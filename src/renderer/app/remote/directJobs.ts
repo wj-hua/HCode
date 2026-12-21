@@ -8,7 +8,12 @@ export interface DirectItem {
   id: string;
   name: string;
   size: number;
+  /** 已由接收端校验确认的字节数；暂停/续传严格以此断点为准。 */
   transferred: number;
+  /** 仅用于 UI 展示当前块内已发出的字节数，不影响续传断点。 */
+  displayTransferred?: number;
+  /** 当前块已发出、正等待主机校验写盘回执。 */
+  awaitingReceipt?: boolean;
   route?: "direct" | "relay";
   bytesPerSecond?: number;
   phase: "confirmRelay" | "connecting" | "transferring" | "paused" | "verifying" | "failed" | "ready";
@@ -113,7 +118,7 @@ export class DirectQueue {
     const job = this.jobs.get(id);
     if (!job?.controller || job.item.phase === "verifying") return;
     job.controller.abort();
-    this.update(job, { phase: "paused" });
+    this.update(job, { phase: "paused", displayTransferred: undefined, awaitingReceipt: false });
   };
 
   resume = (id: string) => this.start(id, false);
@@ -131,12 +136,25 @@ export class DirectQueue {
     if (!job || job.item.phase === "ready" || (job.controller && !job.controller.signal.aborted)) return;
     const controller = new AbortController();
     job.controller = controller;
-    this.update(job, { phase: "connecting", route: preferRelay ? "relay" : undefined, bytesPerSecond: undefined, error: undefined });
+    this.update(job, {
+      phase: "connecting",
+      route: preferRelay ? "relay" : undefined,
+      bytesPerSecond: undefined,
+      displayTransferred: undefined,
+      awaitingReceipt: false,
+      error: undefined,
+    });
     job.pending = this.run(job, controller.signal, preferRelay).catch(async error => {
       if (controller.signal.aborted) return;
       if (error instanceof RelayConfirmationRequired) {
         job.controller = undefined;
-        this.update(job, { phase: "confirmRelay", route: undefined, bytesPerSecond: undefined });
+        this.update(job, {
+          phase: "confirmRelay",
+          route: undefined,
+          bytesPerSecond: undefined,
+          displayTransferred: undefined,
+          awaitingReceipt: false,
+        });
         return;
       }
       let message = error instanceof Error ? error.message : "直传失败，请重试";
@@ -145,9 +163,11 @@ export class DirectQueue {
         await job.output.discard().catch(() => console.warn("无法清理未提交的下载"));
         job.output = undefined;
         message = "浏览器无法写入，请检查可用空间和权限后重试";
-        this.update(job, { transferred: 0 });
+        this.update(job, { transferred: 0, displayTransferred: undefined, awaitingReceipt: false });
       }
-      if (!controller.signal.aborted) this.update(job, { phase: "failed", error: message });
+      if (!controller.signal.aborted) {
+        this.update(job, { phase: "failed", displayTransferred: undefined, awaitingReceipt: false, error: message });
+      }
     }).finally(() => {
       if (job.controller === controller) job.controller = undefined;
     });
@@ -161,7 +181,19 @@ export class DirectQueue {
       route: (route: "direct" | "relay") => {
         since = performance.now();
         initial = job.item.transferred;
-        if (!signal.aborted) this.update(job, { route, bytesPerSecond: undefined });
+        if (!signal.aborted) {
+          this.update(job, { route, bytesPerSecond: undefined, displayTransferred: undefined, awaitingReceipt: false });
+        }
+      },
+      inFlight: (sent: number, awaitingReceipt: boolean) => {
+        if (signal.aborted) return;
+        const displayTransferred = Math.min(job.item.size, Math.max(job.item.transferred, sent));
+        if (displayTransferred === job.item.displayTransferred && awaitingReceipt === Boolean(job.item.awaitingReceipt)) return;
+        this.update(job, {
+          displayTransferred,
+          awaitingReceipt,
+          phase: job.item.phase === "connecting" ? "transferring" : job.item.phase,
+        });
       },
       progress: (transferred: number) => {
         if (signal.aborted) return;
@@ -172,7 +204,13 @@ export class DirectQueue {
           since = now;
           initial = transferred;
         }
-        this.update(job, { transferred, bytesPerSecond, phase: transferred === job.item.size ? "verifying" : "transferring" });
+        this.update(job, {
+          transferred,
+          displayTransferred: undefined,
+          awaitingReceipt: false,
+          bytesPerSecond,
+          phase: transferred === job.item.size ? "verifying" : "transferring",
+        });
       },
     };
   }
@@ -197,7 +235,7 @@ export class DirectQueue {
     if (job.upload && path) {
       job.ready = { name: permit.name, path, size: permit.size, mimeType: job.upload.type || "application/octet-stream" };
     } else await job.output!.finish(permit.name, permit.size);
-    if (!signal.aborted) this.update(job, { phase: "ready" });
+    if (!signal.aborted) this.update(job, { phase: "ready", displayTransferred: undefined, awaitingReceipt: false });
   }
 
   /** 用户手势内优先调出系统共享面板，桌面浏览器使用本地对象 URL。 */

@@ -3,8 +3,20 @@
 import { AGENTS } from "@hcode/shared/agents";
 import type { ChatSteerResult } from "@hcode/shared/types";
 import type { AppState, Conversation, QueuedMessage } from "./appStore";
+import type { InvokeMap } from "@hcode/shared/ipc";
 import { hcode } from "../bridge";
+import type { RemoteSubmitProgress } from "../remoteBridge";
 import { toast } from "@/components/ui/toast.js";
+
+type ProgressCapableBridge = typeof hcode & {
+  invokeWithProgress?: <K extends "chat:send" | "chat:steer">(
+    channel: K,
+    args: InvokeMap[K][0],
+    onProgress: (progress: RemoteSubmitProgress) => void,
+    signal?: AbortSignal,
+  ) => Promise<InvokeMap[K][1]>;
+  resources?: unknown;
+};
 
 type PatchConversation = (id: string, update: Partial<Conversation>) => void;
 type ReturnToQueue = (viewId: string, message: QueuedMessage) => void;
@@ -28,15 +40,43 @@ export async function steerConversation(
 ): Promise<void> {
   const conv = get().conversations[viewId];
   if (!conv?.sessionKey) return;
-  patch(viewId, { steering: [...(conv.steering ?? []), message] });
+  const progressBridge = hcode as ProgressCapableBridge;
+  const trackUpload = Boolean(progressBridge.invokeWithProgress && message.images.length > 0);
+  const initialProgress: RemoteSubmitProgress | undefined = trackUpload
+    ? {
+        phase: progressBridge.resources ? "connecting" : "uploading",
+        route: progressBridge.resources ? "direct" : "cloud",
+        loaded: 0,
+        total: message.images.reduce(
+          (sum, image) => sum + image.data.length + image.mimeType.length + (image.name?.length ?? 0) + 32,
+          0,
+        ),
+        cancellable: false,
+      }
+    : undefined;
+  const entry: QueuedMessage = initialProgress ? { ...message, uploadProgress: initialProgress } : message;
+  patch(viewId, { steering: [...(conv.steering ?? []), entry] });
+  const payload = {
+    sessionKey: conv.sessionKey,
+    text: message.text,
+    ...(message.images.length ? { images: message.images } : {}),
+    ...(message.files.length ? { files: message.files } : {}),
+  };
   let result: ChatSteerResult;
   try {
-    result = await hcode.invoke("chat:steer", {
-      sessionKey: conv.sessionKey,
-      text: message.text,
-      ...(message.images.length ? { images: message.images } : {}),
-      ...(message.files.length ? { files: message.files } : {}),
-    });
+    if (trackUpload) {
+      result = await progressBridge.invokeWithProgress!("chat:steer", [payload], (progress) => {
+        const current = get().conversations[viewId];
+        if (!current?.steering?.some((item) => item.id === message.id)) return;
+        patch(viewId, {
+          steering: current.steering.map((item) =>
+            item.id === message.id ? { ...item, uploadProgress: { ...progress, cancellable: false } } : item,
+          ),
+        });
+      });
+    } else {
+      result = await hcode.invoke("chat:steer", payload);
+    }
   } catch (error) {
     // 通道或会话异常同样按“未投递”处理：内容回到队列，原因可见
     result = { delivered: false, reason: error instanceof Error ? error.message : String(error) };
@@ -46,5 +86,6 @@ export async function steerConversation(
   patch(viewId, { steering: (current.steering ?? []).filter((item) => item.id !== message.id) });
   if (result.delivered) return;
   toast(`未能插话，已加入待发送队列：${result.reason}`, { variant: "info" });
-  returnToQueue(viewId, message);
+  const { uploadProgress: _progress, ...rest } = message;
+  returnToQueue(viewId, rest);
 }

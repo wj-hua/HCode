@@ -1,6 +1,7 @@
 // 浏览器队列的失败与重试只涉及原直传任务，普通附件接口不参与。
 import { afterEach, expect, it, vi } from "vitest";
 import { DirectQueue } from "./directJobs";
+import { calcDirectProgress, getPhasePresentation, visibleTransferredBytes } from "./DirectTransferStatus";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -30,4 +31,26 @@ it("上传直连失败保留原任务且不回退云中继，移除后不能错�
   queue.cancel(id);
   expect(queue.take(id)).toBeUndefined();
   expect(queue.snapshot()).toEqual([]);
+});
+
+it("块内实时进度平滑展示且未获主机最终确认前封顶 99%，并区分主机写入态", () => {
+  const uploading = {
+    id: "1",
+    name: "clip.mp4",
+    size: 1000,
+    transferred: 0,
+    displayTransferred: 500,
+    awaitingReceipt: false,
+    route: "relay" as const,
+    phase: "transferring" as const,
+  };
+  expect(visibleTransferredBytes(uploading)).toBe(500);
+  expect(calcDirectProgress(uploading)).toBe(50);
+
+  const awaitingWrite = { ...uploading, displayTransferred: 1000, awaitingReceipt: true };
+  expect(calcDirectProgress(awaitingWrite)).toBe(99);
+  expect(getPhasePresentation("transferring", "upload", 99, "relay", true).label).toBe("正在写入电脑…");
+
+  const verifying = { ...uploading, transferred: 1000, displayTransferred: undefined, phase: "verifying" as const };
+  expect(calcDirectProgress(verifying)).toBe(100);
 });

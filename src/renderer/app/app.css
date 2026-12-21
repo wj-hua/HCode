@@ -101,6 +101,56 @@
 .expert-summary { line-height: 1.65; }
 .composer-toolbar { gap: 0.5rem 0.75rem; }
 .composer-toolbar-secondary { flex: 1 1 max-content; }
+
+/* 原生语义进度条：支持确定进度平滑过渡，以及建连/落盘不确定态滑块动画。 */
+progress.hcode-progress {
+  appearance: none;
+  display: block;
+  border: 0 solid;
+  border-radius: 9999px;
+  overflow: clip;
+  container-type: inline-size;
+  background: var(--color-surface);
+  --progress-bar-indeterminate-size: 32%;
+  --progress-bar-indeterminate-duration: 1.4s;
+}
+progress.hcode-progress::-webkit-progress-bar {
+  background: transparent;
+}
+progress.hcode-progress::-webkit-progress-value {
+  background: var(--progress-bar-fill, var(--color-brand));
+  border-radius: 9999px;
+  transition: inline-size 0.2s ease-out;
+  animation: var(--progress-bar-animation, revert-rule);
+}
+progress.hcode-progress::-moz-progress-bar {
+  background: var(--progress-bar-fill, var(--color-brand));
+  border-radius: 9999px;
+  transition: inline-size 0.2s ease-out;
+  animation: var(--progress-bar-animation, revert-rule);
+}
+progress.hcode-progress:indeterminate {
+  --progress-bar-animation: hcode-progress-indeterminate var(--progress-bar-indeterminate-duration) infinite linear;
+}
+@keyframes hcode-progress-indeterminate {
+  from, to {
+    inline-size: var(--progress-bar-indeterminate-size);
+    margin-right: auto;
+  }
+  from { translate: -100%; }
+  to { translate: 100cqi; }
+}
+@media (prefers-reduced-motion: reduce) {
+  progress.hcode-progress {
+    --progress-bar-indeterminate-duration: 8s;
+  }
+  progress.hcode-progress::-webkit-progress-value {
+    transition: none;
+  }
+  progress.hcode-progress::-moz-progress-bar {
+    transition: none;
+  }
+}
 .collaboration-resize-handle {
   position: absolute;
   inset-block: 0;

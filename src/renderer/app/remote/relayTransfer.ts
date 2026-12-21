@@ -10,6 +10,8 @@ type TransferJobOptions = TransferOptions & {
   preferRelay: boolean;
   exchange?: ExchangeBlock;
   route: (value: Route) => void;
+  /** 仅用于展示当前块的实时发送进度，不推进已确认断点。 */
+  inFlight?: (sent: number, awaitingReceipt: boolean) => void;
 };
 type Options = TransferJobOptions & { position: () => number };
 const PROBE_INTERVAL = 15_000;
@@ -38,7 +40,15 @@ async function relayBlock(options: Options, relayId: string, offset: number) {
   const length = Math.min(DIRECT_BLOCK, permit.size - offset);
   const data = upload ? await packBlock(new Uint8Array(await upload.slice(offset, offset + length).arrayBuffer())) : new Uint8Array();
   signal.throwIfAborted();
-  const result = await exchange({ id: permit.id, relayId, offset, data }, signal);
+  const result = await exchange(
+    { id: permit.id, relayId, offset, data },
+    signal,
+    upload ? (loaded, total) => {
+      const ratio = total > 0 ? Math.min(1, Math.max(0, loaded / total)) : 0;
+      const blockSent = Math.min(length, Math.round(ratio * length));
+      options.inFlight?.(offset + blockSent, total > 0 && loaded >= total);
+    } : undefined,
+  );
   signal.throwIfAborted();
   if (upload) {
     if (result instanceof Uint8Array || result.offset !== offset + length) throw new Error("中继写入回执不一致");

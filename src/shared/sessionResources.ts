@@ -6,8 +6,8 @@ export const RESOURCE_LIMIT = 30 * 1024 ** 2;
 export const HTML_RESOURCE_PATH = "api/html-preview/";
 export type ResourceReply = { bytes: Uint8Array; type: string };
 
-export function sendBytes(pipe: DirectPipe, bytes: Uint8Array) {
-  return sendBlocks(pipe, bytes.length, 0, async (start, length) => new Uint8Array(bytes.subarray(start, start + length)), () => {});
+export function sendBytes(pipe: DirectPipe, bytes: Uint8Array, onProgress?: (sent: number) => void) {
+  return sendBlocks(pipe, bytes.length, 0, async (start, length) => new Uint8Array(bytes.subarray(start, start + length)), onProgress ?? (() => {}));
 }
 
 /** 只用于受上限约束的内存预览和旧的视觉输入，原始大附件继续分块落盘。 */

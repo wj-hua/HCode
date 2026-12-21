@@ -1,7 +1,9 @@
 // 输入框上方的待发送队列与等待投递的插话：文案照 ZCode chat.queue.*。
+import type { CSSProperties } from "react";
 import { CornerDownLeftIcon, LoaderIcon, PaperclipIcon, PencilIcon, PlayIcon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
+import { formatByteSize, formatTransferRate, RouteBadge } from "../remote/DirectTransferStatus";
 import { useAppStore, type Conversation, type QueuedMessage } from "../store/appStore";
 import { canSteer } from "../store/turnSteerActions";
 
@@ -98,16 +100,48 @@ function QueueList({ conversation, onEdit }: { conversation: Conversation; onEdi
 /** 已提交、等待 CLI 并入当前回合的插话；Claude 要到下一个工具间隙才投递。 */
 function SteeringMessages({ steering }: { steering: QueuedMessage[] }) {
   return (
-    <ul className="flex flex-col rounded-xl border border-border bg-background px-3 py-2 text-ui-sm" aria-live="polite">
-      {steering.map((item) => (
-        <li key={item.id} className="flex items-center gap-2 py-0.5 text-foreground-subtle">
-          <LoaderIcon className="size-3 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
-          <span className="shrink-0">正在插话</span>
-          <span className="min-w-0 flex-1 truncate text-foreground" title={item.text}>
-            {item.text.trim().split("\n")[0] || "（仅附件）"}
-          </span>
-        </li>
-      ))}
+    <ul className="flex flex-col gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-ui-sm" aria-live="polite">
+      {steering.map((item) => {
+        const upload = item.uploadProgress;
+        const percent = upload && upload.total > 0
+          ? Math.min(99, Math.max(0, Math.round((upload.loaded / upload.total) * 100)))
+          : 0;
+        const statusLabel = !upload
+          ? "正在插话"
+          : upload.phase === "connecting"
+            ? "正在连接…"
+            : upload.phase === "processing"
+              ? "正在送达电脑…"
+              : `上传图片 ${percent}%`;
+        const rate = upload?.phase === "uploading" ? formatTransferRate(upload.bytesPerSecond) : null;
+        return (
+          <li key={item.id} className="flex flex-col gap-1 py-0.5 text-foreground-subtle">
+            <div className="flex min-w-0 items-center gap-2">
+              <LoaderIcon className="size-3 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
+              <span className="shrink-0 font-medium tabular-nums">{statusLabel}</span>
+              {upload ? <RouteBadge route={upload.route === "direct" ? "direct" : "relay"} /> : null}
+              <span className="min-w-0 flex-1 truncate text-foreground" title={item.text}>
+                {item.text.trim().split("\n")[0] || (item.images.length ? `（${item.images.length} 张图片）` : "（仅附件）")}
+              </span>
+              {upload && upload.total > 0 ? (
+                <span className="shrink-0 text-xs tabular-nums text-foreground-subtlest">
+                  {rate ? `${rate} · ` : ""}
+                  {formatByteSize(upload.loaded)} / {formatByteSize(upload.total)}
+                </span>
+              ) : null}
+            </div>
+            {upload ? (
+              <progress
+                aria-label={`插话图片上传进度 ${statusLabel}`}
+                value={upload.phase === "uploading" ? percent : undefined}
+                max={100}
+                className="hcode-progress h-1 w-full"
+                style={{ "--progress-bar-fill": "var(--color-brand)" } as CSSProperties}
+              />
+            ) : null}
+          </li>
+        );
+      })}
     </ul>
   );
 }

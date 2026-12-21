@@ -5,6 +5,7 @@ import {
   ClipboardListIcon,
   FilePenLineIcon,
   EyeIcon,
+  LoaderIcon,
   PlusIcon,
   ShieldCheckIcon,
   ShieldOffIcon,
@@ -36,6 +37,7 @@ import { preferCloudUpload } from "../remote/sessionClient";
 import { useDirectFiles } from "../remote/useDirectFiles";
 import { DirectUploadQueue } from "../remote/DirectTransferCard";
 import { DirectTransferChannelControl, type DirectUploadChannel } from "../remote/DirectTransferChannelControl";
+import { RemoteSubmitProgressCard } from "../remote/RemoteSubmitProgressCard";
 import { Button } from "@/components/ui/button.js";
 import {
   DropdownMenu,
@@ -171,10 +173,11 @@ export function Composer({
   const directBlockingItems = directFiles.enabled
     ? directFiles.items.filter((item) => item.phase !== "ready")
     : [];
-  const [adding, setAdding] = useState(0);
+  const [addingFiles, setAddingFiles] = useState(0);
   // 正在暂存或暂存失败的附件；File 留着用于重试，控制器用于取消
   const [uploads, setUploads] = useState<(FileUploadItem & { file: File })[]>([]);
   const uploadControllers = useRef(new Map<string, AbortController>());
+  const submitController = useRef<AbortController | null>(null);
   const nextUploadId = useRef(0);
   const [submitting, setSubmitting] = useState(false);
   const [caret, setCaret] = useState(() => text.length);
@@ -194,7 +197,7 @@ export function Composer({
   const historyIndexRef = useRef<number | null>(null);
   const caretToEndRef = useRef(false);
   const running = conversation.runState === "running" || conversation.runState === "awaitingApproval";
-  const prediction = usePromptSuggestion(conversation, text, conversation.runState === 'idle' && !conversation.loading && !conversation.compareId && workMode === 'chat' && !activeCollaboration && conversation.queue.length === 0 && !images.length && !files.length && !uploads.length && directBlockingItems.length === 0 && !adding && !submitting);
+  const prediction = usePromptSuggestion(conversation, text, conversation.runState === 'idle' && !conversation.loading && !conversation.compareId && workMode === 'chat' && !activeCollaboration && conversation.queue.length === 0 && !images.length && !files.length && !uploads.length && directBlockingItems.length === 0 && !addingFiles && !submitting);
   const acceptPrediction = () => {
     if (!prediction.suggestion) return;
     const suggestion = prediction.suggestion;
@@ -340,22 +343,46 @@ export function Composer({
     setUploads((current) => current.map((item) => item.id === id ? { ...item, ...patch } : item));
 
   /**
-   * 没有本机路径的文件（网页端选择、剪贴板）暂存到 HCode 数据目录；网页端显示上传进度。
+   * 没有本机路径的文件（网页端选择、剪贴板）暂存到 HCode 数据目录；网页端显示读取、上传与落盘阶段进度。
    * 网页端可能经 HTTP 打开，crypto.randomUUID 不可用，编号用自增值。
    */
   const stageFile = (file: File, id = `upload-${++nextUploadId.current}`) => {
     const controller = new AbortController();
     uploadControllers.current.get(id)?.abort();
     uploadControllers.current.set(id, controller);
-    const pending = { id, file, name: file.name || "附件", mimeType: file.type || "application/octet-stream", progress: remoteBridge ? 0 : null };
+    const pending: FileUploadItem & { file: File } = {
+      id,
+      file,
+      name: file.name || "附件",
+      mimeType: file.type || "application/octet-stream",
+      progress: remoteBridge ? 0 : null,
+      phase: "reading",
+      loaded: 0,
+      size: file.size,
+      error: undefined,
+    };
     setUploads((current) => current.some((item) => item.id === id) ? current.map((item) => item.id === id ? pending : item) : [...current, pending]);
     void (async () => {
       try {
         const payload = { name: file.name, data: await readBase64(file) };
         controller.signal.throwIfAborted();
-        // 请求体发完后电脑还要写盘，返回前停在 99%
+        patchUpload(id, { phase: "uploading", progress: remoteBridge ? 0 : null, loaded: 0 });
+        // 请求体发完后电脑还要写盘，返回前停在 99% 并切到 saving 态
         const path = remoteBridge
-          ? await remoteBridge.stageAttachment(payload, (ratio) => patchUpload(id, { progress: Math.min(99, Math.floor(ratio * 100)) }), controller.signal)
+          ? await remoteBridge.stageAttachment(
+              payload,
+              ({ phase, loaded, total }) => {
+                const ratio = total > 0 ? Math.min(1, Math.max(0, loaded / total)) : 0;
+                const mappedLoaded = file.size > 0 ? Math.min(file.size, Math.round(ratio * file.size)) : loaded;
+                patchUpload(id, {
+                  phase,
+                  progress: phase === "saving" ? 99 : Math.min(99, Math.floor(ratio * 100)),
+                  loaded: mappedLoaded,
+                  size: file.size > 0 ? file.size : total,
+                });
+              },
+              controller.signal,
+            )
           : await hcode.invoke("fs:stageAttachment", payload);
         if (controller.signal.aborted) return;
         setUploads((current) => current.filter((item) => item.id !== id));
@@ -375,9 +402,10 @@ export function Composer({
     setUploads((current) => current.filter((item) => item.id !== id));
   };
 
-  // 切换会话会卸载输入框，未完成的上传一并取消
+  // 切换会话会卸载输入框，未完成的上传与待发送图片上传一并取消
   useEffect(() => () => {
     for (const controller of uploadControllers.current.values()) controller.abort();
+    submitController.current?.abort();
   }, []);
 
   useEffect(() => {
@@ -392,7 +420,7 @@ export function Composer({
     if (selected.length === 0) return;
     prediction.dismiss();
     const useDirectChannel = directFiles.enabled && uploadChannel === "direct";
-    setAdding((count) => count + 1);
+    setAddingFiles((count) => count + selected.length);
     try {
       const results = await Promise.allSettled(selected.map(async (file) => {
         if (IMAGE_TYPES.includes(file.type)) {
@@ -431,7 +459,7 @@ export function Composer({
       if (nextImages.length) setImages((current) => [...current, ...nextImages]);
       if (nextFiles.length) setFiles((current) => [...current, ...nextFiles]);
     } finally {
-      setAdding((count) => count - 1);
+      setAddingFiles((count) => Math.max(0, count - selected.length));
     }
   };
 
@@ -509,7 +537,7 @@ export function Composer({
   };
 
   const submit = () => {
-    if (!canSend || conversation.loading || adding || uploadBlocked || submitting || submission.reason || agyAccount.mismatch) return;
+    if (!canSend || conversation.loading || addingFiles > 0 || uploadBlocked || submitting || submission.reason || agyAccount.mismatch) return;
     if (submission.action === "plan") {
       setSidePanel({ type: "collaboration", viewId: conversation.viewId, intent: "plan" });
       return;
@@ -519,7 +547,11 @@ export function Composer({
       return;
     }
     setSubmitting(true);
-    const sending = conversation.compareId ? sendGroup(text, images, files) : send(text, images, files);
+    const controller = new AbortController();
+    submitController.current = controller;
+    const sending = conversation.compareId
+      ? sendGroup(text, images, files, controller.signal)
+      : send(text, images, files, controller.signal);
     void sending.then((sent) => {
       if (!sent) return;
       rememberPrompt(text);
@@ -527,7 +559,10 @@ export function Composer({
       setImages((current) => current === images ? [] : current);
       setFiles((current) => current === files ? [] : current);
       onSubmitted();
-    }).finally(() => setSubmitting(false));
+    }).finally(() => {
+      if (submitController.current === controller) submitController.current = null;
+      setSubmitting(false);
+    });
   };
 
   /** 把排队消息退回输入框编辑；输入框有内容时不覆盖。 */
@@ -624,6 +659,7 @@ export function Composer({
         if (event.dataTransfer.types.includes("Files")) event.preventDefault();
       }}
       onDrop={(event) => {
+        if (submitting) return;
         const files = [...event.dataTransfer.files];
         if (files.length === 0) return;
         event.preventDefault();
@@ -633,12 +669,29 @@ export function Composer({
     >
       <ImageAttachments
         images={images.map((image) => ({ src: `data:${image.mimeType};base64,${image.data}`, name: image.name ?? "图片" }))}
-        onRemove={(index) => setImages((current) => current.filter((_, i) => i !== index))}
+        onRemove={submitting ? undefined : (index) => setImages((current) => current.filter((_, i) => i !== index))}
       />
+      {addingFiles > 0 ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center gap-2 rounded-xl border border-border bg-background px-3 py-2 text-ui-sm text-foreground-subtle"
+        >
+          <LoaderIcon aria-hidden className="size-4 shrink-0 animate-spin text-brand motion-reduce:animate-none" />
+          <span>正在读取 {addingFiles} 个文件…</span>
+        </div>
+      ) : null}
+      {conversation.sendingUpload ? (
+        <RemoteSubmitProgressCard
+          upload={conversation.sendingUpload}
+          nodeName={directFiles.nodeName || undefined}
+          onCancel={() => submitController.current?.abort()}
+        />
+      ) : null}
       <FileAttachments
         files={files}
         uploads={uploads}
-        onRemove={(index) => setFiles((current) => current.filter((_, i) => i !== index))}
+        onRemove={submitting ? undefined : (index) => setFiles((current) => current.filter((_, i) => i !== index))}
         onCancelUpload={cancelUpload}
         onRetryUpload={(id) => {
           const item = uploads.find((upload) => upload.id === id);
@@ -674,6 +727,7 @@ export function Composer({
           const files = [...event.clipboardData.files];
           if (files.length === 0) return;
           event.preventDefault();
+          if (submitting) return;
           void addFiles(files);
         }}
         onKeyDown={(event) => {
@@ -857,6 +911,7 @@ export function Composer({
                 type="button"
                 variant="ghost"
                 size="icon-md"
+                disabled={submitting}
                 className="gap-1 rounded-lg text-ui-base"
                 onClick={() => fileInputRef.current?.click()}
                 aria-label="添加附件"
@@ -966,15 +1021,21 @@ export function Composer({
                 </Button>
               </ControlHintTooltip>
             ) : (
-              <ControlHintTooltip title={uploadBlocked ? blockedSubmitHint : WORK_MODES[workMode].action} shortcut="Enter">
+              <ControlHintTooltip title={submitting ? "正在发送…" : uploadBlocked ? blockedSubmitHint : WORK_MODES[workMode].action} shortcut="Enter">
                 <Button
                   type="submit"
                   size={submission.action === "plan" ? "sm" : "icon-md"}
-                  disabled={!canSend || conversation.loading || adding > 0 || uploadBlocked || submitting || Boolean(submission.reason) || agyAccount.mismatch}
-                  aria-label={WORK_MODES[workMode].action}
+                  disabled={!canSend || conversation.loading || addingFiles > 0 || uploadBlocked || submitting || Boolean(submission.reason) || agyAccount.mismatch}
+                  aria-label={submitting ? "正在发送" : WORK_MODES[workMode].action}
                   className="cursor-pointer gap-1 rounded-lg bg-brand text-ui-base text-foreground-inverse hover:bg-brand/80"
                 >
-                  {submission.action === "plan" ? WORK_MODES[workMode].action : <ArrowUpIcon className="size-4" />}
+                  {submitting ? (
+                    <LoaderIcon className="size-4 animate-spin motion-reduce:animate-none" />
+                  ) : submission.action === "plan" ? (
+                    WORK_MODES[workMode].action
+                  ) : (
+                    <ArrowUpIcon className="size-4" />
+                  )}
                 </Button>
               </ControlHintTooltip>
             )}
