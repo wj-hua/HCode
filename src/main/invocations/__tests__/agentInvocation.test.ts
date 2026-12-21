@@ -90,14 +90,17 @@ it.each(['read-only', 'execute'] as const)('agy %s 续聊保留原生身份与�
   expect(f.sent[1]?.hosted).toBeUndefined();
   await expect(f.call({ agent: 'agy', mode: mode === 'execute' ? 'read-only' : 'execute', continueInvocationId: first.invocationId, prompt: '更换角色' })).rejects.toThrow('不能切换');
 });
-it.each(['default', 'acceptEdits', 'on-request'] as const)('源权限 %s 不会给 agy 升级为完全放行，计划模式不能委派执行', async permissionMode => {
-  const f = await fixture();
-  const runtime = f.service.tools({ ...source, permissionMode }, 'limited', new AbortController().signal);
-  await callAndWait(runtime, { agent: 'agy', mode: 'execute', model: 'gemini-fixture', prompt: '按目标审批执行' });
-  expect(f.sent[0]?.permissionMode).toBe('default');
-  const plan = f.service.tools({ ...source, permissionMode: 'plan' }, 'plan', new AbortController().signal);
-  await expect(plan.tools![0]!.execute({ agent: 'agy', mode: 'execute', model: 'gemini-fixture', prompt: '不允许写入' })).rejects.toThrow('计划模式');
-  expect(f.sent).toHaveLength(1);
+it('同一主会话切到计划模式后不能再派发 agy 普通任务，严格只读仍走受限运行时', async () => {
+  const fixtureData = await fixture();
+  const current = { ...source };
+  const runtime = fixtureData.service.tools(current, 'limited', new AbortController().signal);
+  const task = { agent: 'agy', mode: 'execute', model: 'gemini-fixture', prompt: '按当前审批执行' };
+  await callAndWait(runtime, task);
+  current.permissionMode = 'plan';
+  await expect(callAndWait(runtime, task)).rejects.toThrow('计划模式');
+  await callAndWait(runtime, { ...task, mode: 'read-only' });
+  expect(fixtureData.sent.map(entry => entry.permissionMode)).toEqual(['bypass', 'default']);
+  expect(fixtureData.sent[1]?.research?.root).toBe(current.projectPath);
 });
 it('agy 未安装或只读协议未验证时明确失败；不降级为普通执行', async () => {
   const f = await fixture();

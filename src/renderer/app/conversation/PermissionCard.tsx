@@ -1,15 +1,38 @@
 // 工具审批卡片：普通工具复用 ZCode 的 PermissionDialog；AskUserQuestion / ExitPlanMode 用专用卡片。
 import { CheckIcon, ClipboardListIcon, MessageCircleQuestionIcon } from "lucide-react";
 import { useMemo, useState } from "react";
-import type { PermissionRequestEvent } from "@hcode/shared/types";
+import type { PermissionDecision, PermissionRequestEvent } from "@hcode/shared/types";
 import type { ZCodePermissionOption, ZCodePermissionRequest } from "@zcode/shared";
 import { Button } from "@/components/ui/button.js";
+import { toast } from "@/components/ui/toast.js";
 import { Textarea } from "@/components/ui/textarea.js";
 import { MessageResponse } from "@/components/ai-elements/message.js";
 import { cn } from "@/components/lib/utils.js";
 import { PermissionDialog } from "@/PermissionDialog.js";
-import { useAppStore } from "../store/appStore";
+import { errorMessage, useAppStore } from "../store/appStore";
 import { useUiStore } from "../store/uiStore";
+
+/** 沿用原审批 ID，成功后等待宿主撤下卡片，发送失败允许原地重试。委派计划不能切换主会话权限。 */
+function usePermissionDecision(request: PermissionRequestEvent) {
+  const respondPermission = useAppStore(state => state.respondPermission);
+  const setPermissionMode = useAppStore(state => state.setPermissionMode);
+  const [submitting, setSubmitting] = useState(false);
+  const submit = async (decision: PermissionDecision, mode?: "acceptEdits" | "default") => {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      if (mode && !request.delegation && !(await setPermissionMode(mode))) {
+        setSubmitting(false);
+        return;
+      }
+      await respondPermission(request.interactionId, decision);
+    } catch (error) {
+      setSubmitting(false);
+      toast(`审批回复失败，${errorMessage(error)}。请重试`, { variant: "warning" });
+    }
+  };
+  return { submit, submitting };
+}
 
 export function PermissionCard({
   request,
@@ -30,8 +53,7 @@ function ToolPermissionCard({
   request: PermissionRequestEvent;
   workspacePath: string;
 }) {
-  const respondPermission = useAppStore((state) => state.respondPermission);
-  const [responding, setResponding] = useState(false);
+  const { submit, submitting } = usePermissionDecision(request);
 
   const zcodeRequest = useMemo<ZCodePermissionRequest>(() => {
     const allow = { decision: "allow" } as ZCodePermissionOption["response"];
@@ -65,16 +87,15 @@ function ToolPermissionCard({
     <PermissionDialog
       request={zcodeRequest}
       workspacePath={workspacePath}
-      responding={responding}
-      onRespond={(interactionId, option, feedback) => {
-        setResponding(true);
+      responding={submitting}
+      onRespond={(_interactionId, option, feedback) => {
         const decision =
           option.optionId === "allow"
             ? ({ decision: "allow" } as const)
             : option.optionId === "allowSession"
               ? ({ decision: "allowSession" } as const)
               : ({ decision: "deny", ...(feedback?.trim() ? { message: feedback.trim() } : {}) } as const);
-        void respondPermission(interactionId, decision).finally(() => setResponding(false));
+        void submit(decision);
       }}
     />
   );
@@ -100,11 +121,10 @@ function readQuestions(input: Record<string, unknown>): Question[] {
 }
 
 function QuestionCard({ request }: { request: PermissionRequestEvent }) {
-  const respondPermission = useAppStore((state) => state.respondPermission);
+  const { submit, submitting } = usePermissionDecision(request);
   const questions = useMemo(() => readQuestions(request.input), [request.input]);
   const [selected, setSelected] = useState<Record<string, string[]>>({});
   const [other, setOther] = useState<Record<string, string>>({});
-  const [submitting, setSubmitting] = useState(false);
 
   const answers = Object.fromEntries(
     questions.map((q) => {
@@ -199,8 +219,7 @@ function QuestionCard({ request }: { request: PermissionRequestEvent }) {
           size="lg"
           disabled={submitting}
           onClick={() => {
-            setSubmitting(true);
-            void respondPermission(request.interactionId, {
+            void submit({
               decision: "deny",
               message: "用户跳过了这个问题",
             });
@@ -213,8 +232,7 @@ function QuestionCard({ request }: { request: PermissionRequestEvent }) {
           disabled={!complete || submitting}
           className="bg-brand text-foreground-inverse hover:bg-brand/80"
           onClick={() => {
-            setSubmitting(true);
-            void respondPermission(request.interactionId, {
+            void submit({
               decision: "allow",
               updatedInput: { ...request.input, answers },
             });
@@ -228,19 +246,13 @@ function QuestionCard({ request }: { request: PermissionRequestEvent }) {
 }
 
 function PlanApprovalCard({ request }: { request: PermissionRequestEvent }) {
-  const respondPermission = useAppStore((state) => state.respondPermission);
-  const setPermissionMode = useAppStore((state) => state.setPermissionMode);
+  const { submit, submitting } = usePermissionDecision(request);
   const theme = useUiStore((state) => state.theme);
   const codePreviewSettings = useUiStore((state) => state.codePreviewSettings);
   const [feedback, setFeedback] = useState("");
-  const [submitting, setSubmitting] = useState(false);
   const plan = typeof request.input.plan === "string" ? request.input.plan : "";
 
-  const approve = async (mode: "acceptEdits" | "default") => {
-    setSubmitting(true);
-    await setPermissionMode(mode);
-    await respondPermission(request.interactionId, { decision: "allow" });
-  };
+  const approve = (mode: "acceptEdits" | "default") => submit({ decision: "allow" }, mode);
 
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
@@ -267,8 +279,7 @@ function PlanApprovalCard({ request }: { request: PermissionRequestEvent }) {
           size="lg"
           disabled={submitting}
           onClick={() => {
-            setSubmitting(true);
-            void respondPermission(request.interactionId, {
+            void submit({
               decision: "deny",
               message: feedback.trim() || "用户希望继续完善计划",
             });
@@ -276,17 +287,25 @@ function PlanApprovalCard({ request }: { request: PermissionRequestEvent }) {
         >
           继续规划
         </Button>
-        <Button variant="outline" size="lg" disabled={submitting} onClick={() => void approve("default")}>
-          批准（逐条审批）
-        </Button>
-        <Button
-          size="lg"
-          disabled={submitting}
-          className="bg-brand text-foreground-inverse hover:bg-brand/80"
-          onClick={() => void approve("acceptEdits")}
-        >
-          批准并自动接受编辑
-        </Button>
+        {request.delegation ? (
+          <Button size="lg" disabled={submitting} onClick={() => void submit({ decision: "allow" })}>
+            按当前权限执行
+          </Button>
+        ) : (
+          <>
+            <Button variant="outline" size="lg" disabled={submitting} onClick={() => void approve("default")}>
+              批准（逐条审批）
+            </Button>
+            <Button
+              size="lg"
+              disabled={submitting}
+              className="bg-brand text-foreground-inverse hover:bg-brand/80"
+              onClick={() => void approve("acceptEdits")}
+            >
+              批准并自动接受编辑
+            </Button>
+          </>
+        )}
       </div>
     </div>
   );

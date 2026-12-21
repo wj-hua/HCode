@@ -1,6 +1,7 @@
 import type { ShortcutOverrides } from "./shortcuts.js";
 // 主进程与渲染进程共用的数据类型（只放纯类型，不放实现）。
 import type { ConversationRow } from "@zcode/shared/zcode-protocol-v4";
+import type { InvocationSource } from "./agentInvocation.js";
 import type { BackgroundTask } from './backgroundTasks.js';
 
 export type { ConversationRow };
@@ -291,6 +292,8 @@ export interface ChatUsage {
 }
 
 export interface PermissionRequestEvent {
+  /** 仅活动委派附带源会话身份，sessionKey 和 interactionId 始终属于发起审批的子会话。 */
+  delegation?: { agent: AgentKind; source: InvocationSource };
   sessionKey: string;
   interactionId: string;
   toolUseId: string;

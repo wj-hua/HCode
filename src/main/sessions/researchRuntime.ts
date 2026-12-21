@@ -16,6 +16,8 @@ const MAX_READ_BYTES = 256 * 1024;
 export interface HostedTool {
   name: string;
   description: string;
+  /** 只用于核对已经冻结的旧 Codex 线程，参数和工具行为必须保持兼容。 */
+  legacyCodexDescription?: string;
   schema: z.ZodRawShape;
   execute(input: Record<string, unknown>): Promise<unknown>;
 }

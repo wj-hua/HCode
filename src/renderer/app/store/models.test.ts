@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS } from "@hcode/shared/types";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("../bridge", () => ({ hcode: { invoke, on: vi.fn() } }));
 vi.mock("@/components/ui/toast.js", () => ({ toast: vi.fn() }));
+import { toast } from "@/components/ui/toast.js";
 import { useAppStore } from "./appStore";
 
 beforeEach(() => {
@@ -137,4 +138,19 @@ describe("模型列表读取与重试", () => {
       effort: "high",
     });
   });
+});
+
+it("有委派运行时主进程拒绝切权，输入框应保留原模式并提示原因", async () => {
+  const store = useAppStore.getState();
+  store.newChat("/review", "claude");
+  const viewId = useAppStore.getState().activeViewId!;
+  const conversation = useAppStore.getState().conversations[viewId]!;
+  useAppStore.setState({ conversations: { [viewId]: { ...conversation, sessionKey: "main", permissionMode: "default" } } });
+  invoke.mockRejectedValueOnce(new Error("请先停止 AI 调用"));
+  expect(await store.setPermissionMode("bypassPermissions")).toBe(false);
+  expect(useAppStore.getState().conversations[viewId]?.permissionMode).toBe("default");
+  expect(toast).toHaveBeenCalledWith(expect.stringContaining("请先停止 AI 调用"), { variant: "warning" });
+  invoke.mockResolvedValueOnce(undefined);
+  expect(await store.setPermissionMode("acceptEdits")).toBe(true);
+  expect(useAppStore.getState().conversations[viewId]?.permissionMode).toBe("acceptEdits");
 });

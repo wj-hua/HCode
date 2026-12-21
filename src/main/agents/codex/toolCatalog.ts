@@ -35,6 +35,8 @@ export function sourceCatalogReason(catalog: readonly { name: string }[]) {
 export function assertToolCatalog(catalog: readonly z.infer<typeof toolSchema>[], runtime: ResearchRuntime) {
   for (const expected of codexResearchTools(runtime)) {
     const actual = catalog.find((tool) => tool.name === expected.name && tool.namespace == null);
-    if (!actual || actual.description !== expected.description || !isDeepStrictEqual(actual.inputSchema, expected.inputSchema)) throw new Error(`Codex 恢复线程缺少匹配工具 ${expected.name}；不能补工具或替换线程，请使用匹配的协作线程`);
+    const legacyDescription = runtime.tools?.find(tool => `hcode_${tool.name}` === expected.name)?.legacyCodexDescription;
+    const knownDescription = actual?.description === expected.description || (legacyDescription !== undefined && actual?.description === legacyDescription);
+    if (!actual || !knownDescription || !isDeepStrictEqual(actual.inputSchema, expected.inputSchema)) throw new Error(`Codex 恢复线程缺少匹配工具 ${expected.name}；不能补工具或替换线程，请使用匹配的协作线程`);
   }
 }
