@@ -55,7 +55,8 @@ export class BackgroundInvocations {
       const { receipt } = first;
       const id = 'invocationId' in receipt ? receipt.invocationId : receipt.batchId;
       this.track(id, result, endTurn);
-      return { ...receipt, status: 'running', next: `请用 await_agent_result({id:"${id}"}) 取回真实结果，不要重复派发。` };
+      const dispatch = 'invocationId' in receipt ? '如需普通并行，请先派发其余独立任务，再逐项等待。' : '';
+      return { ...receipt, status: 'running', next: `${dispatch}请用 await_agent_result({id:"${id}"}) 取回真实结果，不要重复派发。` };
     } finally {
       if (!admitted) this.turn.removeEventListener('abort', endTurn);
     }

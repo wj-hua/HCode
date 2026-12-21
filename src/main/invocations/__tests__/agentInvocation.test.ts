@@ -71,11 +71,11 @@ it('目标发现向主 AI 返回原生 Gemini 模型和无头审批限制；不�
   expect(f.sent).toHaveLength(0);
 });
 
-it('普通 Codex 执行不按版本拦截，未知版本的研究隔离与并行写入仍独立拒绝', async () => {
+it('普通 Codex 执行不按版本拦截，未知版本的研究隔离与文件范围委派仍独立拒绝', async () => {
   const f = await fixture();
   f.agents.get('codex').getStatus = async () => ({ kind: 'codex', found: true, version: '0.165.0' });
   const discovery = f.runtime.tools!.find(tool => tool.name === 'list_agent_targets')!;
-  expect(await discovery.execute({})).toEqual(expect.arrayContaining([expect.objectContaining({ agent: 'codex', canExecute: true, canReadOnly: false, canExecuteParallel: false })]));
+  expect(await discovery.execute({})).toEqual(expect.arrayContaining([expect.objectContaining({ agent: 'codex', canExecute: true, canReadOnly: false, canExecuteParallel: true, canExecuteScopedParallel: false })]));
   expect(await f.call({ agent: 'codex', mode: 'read-only', prompt: '只读审核' })).toMatchObject({ status: 'failed', error: expect.stringContaining('研究隔离') });
   expect(f.sent).toHaveLength(0);
   expect(await f.call({ agent: 'codex', mode: 'execute', prompt: '已授权执行' })).toMatchObject({ status: 'succeeded' });
@@ -125,11 +125,11 @@ it('账号只有非 Gemini 模型时不宣称 Gemini 可用，也不自动切到
   expect(await f.call({ agent: 'agy', mode: 'execute', model: 'claude-fixture', prompt: '任务' })).toMatchObject({ status: 'failed', error: expect.stringContaining('可用 Gemini 模型') });
   expect(f.sent).toHaveLength(0);
 });
-it('agy 调用同样保留项目写入互斥，源取消等待可信子回合终态', async () => {
+it('agy 普通调用与受限批次互斥，源取消等待可信子回合终态', async () => {
   const f = await fixture('succeeded', true);
   const pending = f.call({ agent: 'agy', mode: 'execute', model: 'gemini-fixture', prompt: '执行' });
   await vi.waitFor(() => expect(f.sent).toHaveLength(1));
-  await expect(f.call({ agent: 'codex', mode: 'execute', prompt: '冲突写入' })).rejects.toThrow('已有 AI');
+  await expect(callAndWait(f.runtime, { tasks: [{ taskKey: 'write', agent: 'codex', prompt: '限定范围', allowedPaths: ['app.ts'] }] }, 'call_agents')).rejects.toThrow('已有 AI');
   f.abort.abort();
   expect(await pending).toMatchObject({ status: 'cancelled' });
 });
@@ -139,7 +139,7 @@ it('写入受阻时通过主 AI 工具协议返回占用任务与调整提示词
   const pending = f.call({ agent: 'agy', mode: 'execute', model: 'gemini-fixture', prompt });
   await vi.waitFor(() => expect(f.sent).toHaveLength(1));
   try {
-    const response = await callResearchTool(f.runtime, { tool: 'hcode_call_agent', arguments: { agent: 'codex', mode: 'execute', prompt: '修改 Views/Island.swift 与业务模型' } });
+    const response = await callResearchTool(f.runtime, { tool: 'hcode_call_agents', arguments: { tasks: [{ taskKey: 'write', agent: 'codex', prompt: '修改 Views/Island.swift', allowedPaths: ['Views/Island.swift'] }] } });
     expect(response.success).toBe(false);
     const feedback = JSON.parse(response.contentItems[0]!.text);
     expect(feedback).toMatchObject({ code: 'project_write_busy', status: 'blocked', dispatched: false, scope: 'project', conflictingPaths: null,
@@ -157,7 +157,7 @@ it('其他源会话收到项目占用原因，但不泄露活动任务的提示�
   await vi.waitFor(() => expect(f.sent).toHaveLength(1));
   try {
     const other = f.service.tools({ ...source, sessionKey: 'other', resumeSessionId: 'other-native' }, 'other-turn', new AbortController().signal);
-    const response = await callResearchTool(other, { tool: 'hcode_call_agent', arguments: { agent: 'codex', mode: 'execute', prompt: '另一个会话的写入' } });
+    const response = await callResearchTool(other, { tool: 'hcode_call_agents', arguments: { tasks: [{ taskKey: 'write', agent: 'codex', prompt: '另一个会话的写入', allowedPaths: ['test.ts'] }] } });
     expect(response.success).toBe(false);
     const feedback = JSON.parse(response.contentItems[0]!.text);
     expect(feedback.blockedBy[0]).toMatchObject({ agent: 'codex', status: 'running' });
@@ -203,14 +203,16 @@ it('完成后可以续接同一个子会话，不能接管其他源会话的记�
   const other = f.service.tools({ ...source, sessionKey: 'other', resumeSessionId: 'other-native' }, 'other-turn', new AbortController().signal);
   await expect(other.tools![0]!.execute({ agent: 'codex', mode: 'execute', prompt: '跨会话', continueInvocationId: result.invocationId })).rejects.toThrow('当前源会话');
 });
-it('并行写入被拒绝；源回合取消会传播到子会话', async () => {
-  const f = await fixture('succeeded', true);
-  const pending = f.call({ agent: 'codex', mode: 'execute', prompt: '执行' });
-  while (!f.sent.length) await new Promise(resolve => setTimeout(resolve, 1));
-  await expect(f.call({ agent: 'codex', mode: 'execute', prompt: '同项目另一写入' })).rejects.toThrow('已有 AI');
-  f.abort.abort();
-  expect(await pending).toMatchObject({ status: 'cancelled' });
-  await expect(f.call({ agent: 'codex', mode: 'read-only', prompt: '迟到请求' })).rejects.toThrow('取消');
+it('源回合取消会传播到所有普通并行子会话，旧闭包不能派发新任务', async () => {
+  const data = await fixture('succeeded', true);
+  const first = await data.runtime.tools![0]!.execute({ agent: 'codex', mode: 'execute', prompt: '改业务' }) as { invocationId: string };
+  const second = await data.runtime.tools![0]!.execute({ agent: 'claude', mode: 'execute', prompt: '改界面' }) as { invocationId: string };
+  await vi.waitFor(() => expect(data.sent).toHaveLength(2));
+  const wait = data.runtime.tools!.find(tool => tool.name === 'await_agent_result')!;
+  const pending = Promise.all([first, second].map(receipt => wait.execute({ id: receipt.invocationId })));
+  data.abort.abort();
+  expect(await pending).toMatchObject([{ status: 'cancelled' }, { status: 'cancelled' }]);
+  await expect(data.call({ agent: 'codex', mode: 'read-only', prompt: '迟到请求' })).rejects.toThrow('取消');
 });
 it('重启不会把磁盘上的 running 当成继续执行或已成功', async () => {
   const f = await fixture();
@@ -267,14 +269,14 @@ it('未完成任务不能借恢复切换执行模式或突破当前来源权限'
   await expect(runtime.tools![0]!.execute({ agent: 'codex', mode: 'execute', prompt: '继续', continueInvocationId: saved.id })).rejects.toThrow('计划模式');
   expect(f.sent).toHaveLength(0);
 });
-it('同一原生会话的恢复尚未结束时，重复请求也不能通过只读模式并行续跑', async () => {
+it.each(['read-only', 'execute'] as const)('同一原生会话恢复尚未结束时，%s 不可并行续跑', async mode => {
   const f = await fixture('succeeded', true);
-  const saved: AgentInvocation = { id: randomUUID(), seq: 1, createdAt: 1, source, sourceTurnId: 'old-turn', input: { agent: 'codex', mode: 'read-only', prompt: '旧研究任务' }, sessionKey: randomUUID(), nativeSessionId: 'native-worker', status: 'interrupted' };
+  const saved: AgentInvocation = { id: randomUUID(), seq: 1, createdAt: 1, source, sourceTurnId: 'old-turn', input: { agent: 'codex', mode, prompt: '旧研究任务' }, sessionKey: randomUUID(), nativeSessionId: 'native-worker', status: 'interrupted' };
   await f.repository.save(saved);
-  const pending = f.call({ agent: 'codex', mode: 'read-only', prompt: '继续', continueInvocationId: saved.id });
+  const pending = f.call({ agent: 'codex', mode, prompt: '继续', continueInvocationId: saved.id });
   try {
     await vi.waitFor(() => expect(f.sent).toHaveLength(1));
-    await expect(f.call({ agent: 'codex', mode: 'read-only', prompt: '重复继续', continueInvocationId: saved.id })).rejects.toThrow('仍在运行');
+    await expect(f.call({ agent: 'codex', mode, prompt: '重复继续', continueInvocationId: saved.id })).rejects.toThrow('仍在运行');
     expect(f.sent).toHaveLength(1);
   } finally { f.finish(); await pending; }
 });
@@ -285,6 +287,8 @@ it('停止未获确认时仍保留项目写入锁，迟到原生终态之后才�
   vi.useFakeTimers();
   try {
     f.abort.abort();
+    const duringStop = f.service.tools(source, 'during-stop', new AbortController().signal);
+    await expect(duringStop.tools![0]!.execute({ agent: 'claude', mode: 'execute', prompt: '停止等待时的写入' })).rejects.toThrow('停止未确认');
     await vi.advanceTimersByTimeAsync(30_000);
     expect(await pending).toMatchObject({ status: 'interrupted', error: expect.stringContaining('未收到原生中断确认') });
     const runtime = f.service.tools(source, 'next-turn', new AbortController().signal);
