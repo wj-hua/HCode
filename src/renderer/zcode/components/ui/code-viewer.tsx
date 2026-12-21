@@ -127,6 +127,13 @@ const DEFAULT_CODE_COMMENT_LABELS: CodeCommentLabels = {
 };
 
 const CODE_VIEWER_UNSAFE_CSS = [
+  // 自动换行时把代码列设为 minmax(0, 1fr) 并裁掉横向滚动条，避免长无空格路径/URL 撑出右滑。
+  "[data-file][data-overflow=\"wrap\"]{--diffs-code-grid:var(--diffs-grid-number-column-width) minmax(0,1fr);}",
+  "[data-file][data-overflow=\"wrap\"] [data-code]{overflow-x:clip;}",
+  "[data-file][data-overflow=\"wrap\"] [data-line]{overflow-wrap:anywhere;}",
+  // 行号与代码横向内边距走自定义属性，桌面保持默认值，移动端窄屏可穿透 Shadow DOM 收紧边距。
+  "[data-file] [data-column-number]{padding-inline-start:var(--code-viewer-gutter-padding-start,2ch);padding-inline-end:var(--code-viewer-gutter-padding-end,1ch);}",
+  "[data-file] [data-line]{padding-inline:var(--code-viewer-line-padding-inline,1ch);}",
   "[data-gutter-utility-slot]{left:auto;right:4px;justify-content:flex-end;align-items:center;}",
   "[data-utility-button]{margin-left:0;margin-right:0;}",
   "@media (hover:hover) and (pointer:fine){",
@@ -738,7 +745,11 @@ export function CodeViewer({
   return (
     <div
       ref={assignCodeViewerScrollContainerRef}
-      className={cn("h-full w-full overflow-auto", className)}
+      className={cn(
+        "h-full w-full",
+        wrapLongLines ? "overflow-y-auto overflow-x-hidden" : "overflow-auto",
+        className,
+      )}
       data-language={language}
       style={viewerStyle}
       {...props}
