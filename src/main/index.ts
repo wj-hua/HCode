@@ -212,7 +212,8 @@ async function bootstrap() {
     commands: (sessionKey, commands) => send("chat:commands", { sessionKey, commands }),
     promptSuggestion: event => send('chat:promptSuggestion', event),
     permission: (event) => {
-      send("permission:requested", event);
+      const delegation = invocations.permissionDelegation(event.sessionKey);
+      send("permission:requested", delegation ? { ...event, delegation } : event);
       if (mainWindow && !mainWindow.isFocused()) app.dock?.bounce("informational");
     },
     permissionResolved: (event) => send("permission:resolved", event),
@@ -485,7 +486,11 @@ async function bootstrap() {
     if (!agent.stopBackgroundTask) throw new Error("当前智能体不支持停止单个后台任务");
     await agent.stopBackgroundTask(sessionKey, taskId);
   });
-  handle("chat:setPermissionMode", async (sessionKey, mode) => { if (execution!.isReserved(sessionKey) || invocations.hasActiveSource(sessionKey)) throw new Error("请先暂停协作或停止 AI 调用再修改权限"); await requireSession(sessionKey).setPermissionMode(sessionKey, mode); execution!.updateSourcePermission(sessionKey, mode); });
+  handle("chat:setPermissionMode", async (sessionKey, mode) => {
+    if (execution!.isReserved(sessionKey) || invocations.locksPermission(sessionKey)) throw new Error("请先暂停协作或停止 AI 调用再修改权限");
+    await requireSession(sessionKey).setPermissionMode(sessionKey, mode);
+    execution!.updateSourcePermission(sessionKey, mode);
+  });
   handle("chat:setModel", (sessionKey, model) => { if (execution!.isReserved(sessionKey)) throw new Error("请先暂停协作再修改模型"); return requireSession(sessionKey).setModel(sessionKey, model); });
   handle("chat:close", (sessionKey) => {
     if (execution!.isReserved(sessionKey)) return;

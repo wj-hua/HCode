@@ -1,5 +1,6 @@
 // 参数校验和跨 CLI 权限映射；只读由运行时执行，主 AI 不能借子会话提权。
 import { z } from 'zod';
+import { AGENTS } from '../../shared/agents.js';
 import { INVOCATION_AGENTS, INVOCATION_LIMITS } from '../../shared/agentInvocation.js';
 import type { AgentInvocationInput } from '../../shared/agentInvocation.js';
 import type { ChatSendParams } from '../../shared/types.js';
@@ -23,11 +24,32 @@ export const invocationSchema = z.object({
   writeScope: invocationWriteScopeSchema.optional(),
   writeFeedback: z.array(z.object({ code: z.string(), path: z.string(), error: z.string(), guidance: z.string() }).strict()).optional(),
 });
-/** 完全放行仅继承当前会话已经选择的完全放行；其他执行使用目标 CLI 自己的审批。 */
-export function invocationPermission(source: ChatSendParams, input: AgentInvocationInput) {
-  if (input.mode === 'read-only') return input.agent === 'codex' ? 'read-only' : 'default';
-  if (source.permissionMode === 'plan' || source.permissionMode === 'read-only') throw new Error('当前会话处于只读或计划模式，不能委派代码执行');
-  const unrestricted = source.agent === 'claude' && source.permissionMode === 'bypassPermissions' || source.agent === 'codex' && source.permissionMode === 'full-access';
-  if (unrestricted) return { claude: 'bypassPermissions', codex: 'full-access', agy: 'bypass' }[input.agent];
-  return { claude: 'default', codex: 'on-request', agy: 'default' }[input.agent];
+// 保留同一 CLI 的模式。Codex 的工作区模式可直接执行命令，不能用来承接仅自动接受编辑的授权。
+const APPROVAL = { claude: 'default', codex: 'untrusted', agy: 'default' };
+const AUTO_EDITS = { ...APPROVAL, claude: 'acceptEdits', agy: 'accept-edits' };
+const WORKSPACE = { ...AUTO_EDITS, codex: 'on-request' };
+const FULL_ACCESS = { claude: 'bypassPermissions', codex: 'full-access', agy: 'bypass' };
+
+/** 能力查询和派发共用映射。计划、只读没有普通执行权限，未知或错配的来源不能沿用其他 CLI 的授权。 */
+export function inheritedPermissions(source: Pick<ChatSendParams, 'agent' | 'permissionMode'>) {
+  const { agent, permissionMode } = source;
+  if (!AGENTS[agent].permissionModes.some(option => option.mode === permissionMode)) {
+    throw new Error('主会话权限与当前 AI 不匹配，无法委派');
+  }
+  switch (permissionMode) {
+    case 'plan': case 'read-only': return undefined;
+    case 'default': case 'untrusted': return APPROVAL;
+    case 'acceptEdits': case 'accept-edits': return AUTO_EDITS;
+    case 'on-request': return WORKSPACE;
+    case 'bypassPermissions': case 'full-access': case 'bypass': return FULL_ACCESS;
+    default: throw new Error('当前主会话权限尚未支持委派');
+  }
+}
+
+/** 文件范围任务也须有写入授权，但它和严格只读都由宿主工具限制，不能把完全放行传给隔离运行时。 */
+export function invocationPermission(source: ChatSendParams, input: AgentInvocationInput, scoped = false) {
+  const permissions = inheritedPermissions(source);
+  if (input.mode === 'execute' && !permissions) throw new Error('当前会话处于只读或计划模式，不能委派代码执行');
+  if (input.mode === 'execute' && !scoped && permissions) return permissions[input.agent];
+  return input.agent === 'codex' ? 'read-only' : 'default';
 }

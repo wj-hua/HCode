@@ -187,7 +187,7 @@ export interface AppState {
   /** 取消暂停，空闲时立即发送队首。 */
   resumeQueue(): void;
   interrupt(): Promise<void>;
-  setPermissionMode(mode: PermissionMode): Promise<void>;
+  setPermissionMode(mode: PermissionMode): Promise<boolean>;
   setModel(model: string): Promise<void>;
   /** 思考强度随下一次发送生效，并记为该 CLI 新会话的默认值。 */
   setEffort(effort: string): Promise<void>;
@@ -1305,13 +1305,20 @@ export const useAppStore = create<AppState>((set, get) => {
       }));
     },
 
+    /** 活动委派可能锁定权限，宿主确认后才能展示新模式并继续审批计划。 */
     async setPermissionMode(mode) {
       const conv = activeConversation();
-      if (!conv) return;
-      patchConversation(conv.viewId, { permissionMode: mode });
+      if (!conv) return false;
       if (conv.sessionKey) {
-        await hcode.invoke("chat:setPermissionMode", conv.sessionKey, mode).catch(() => undefined);
+        try {
+          await hcode.invoke("chat:setPermissionMode", conv.sessionKey, mode);
+        } catch (error) {
+          toast(`切换权限失败，${errorMessage(error)}`, { variant: "warning" });
+          return false;
+        }
       }
+      patchConversation(conv.viewId, { permissionMode: mode });
+      return true;
     },
 
     async setModel(model) {

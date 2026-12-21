@@ -22,6 +22,7 @@ import { useEffect, useState } from "react";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { isRemote } from "../bridge";
 import { EarlierHistory } from "./EarlierHistory";
+import { DelegatedPermissions } from "./DelegatedPermissions";
 
 function DraftGreeting({ narrow }: { narrow: boolean }) {
   const { intl } = useZCodeIntl();
@@ -125,6 +126,7 @@ export function ConversationView({
               {!conversation.loading && !draftEmpty ? <div className="mt-6 space-y-8">
                 {latest && (!latest.experts?.summary || latest.experts.busy) ? <CollaborationProgress entry={latest} viewId={conversation.viewId} /> : null}
                 {associated.filter(entry => entry.experts?.summary && !displayedResults.has(entry.id)).reverse().map(entry => <ExpertConversationResult key={entry.id} entry={entry} viewId={conversation.viewId} />)}
+                <DelegatedPermissions source={identity} permissions={permissions} />
               </div> : null}
             </div>
           </div>

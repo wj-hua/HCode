@@ -75,6 +75,33 @@ describe("远程网页连接恢复", () => {
     bridge.on("permission:requested", listener);
     expect(listener).toHaveBeenCalledWith(permission);
   });
+  it("只查看主会话时，重连保留子任务审批归属并用原交互编号答复和撤下", async () => {
+    bridge.setViewedSessions(["main"]);
+    // 活动列表包含所有运行中的会话，手机只订阅主会话的消息与快照。
+    routeInvoke({
+      "chat:live": () => response([{ sessionKey: "main" }, { sessionKey: "child" }]),
+      "chat:snapshot": () => response({ seq: 1, rows: [], state: { sessionKey: "main" }, permissions: [] }),
+    });
+    await bridge.connect();
+    const permission = {
+      sessionKey: "child", interactionId: "child-approval",
+      delegation: { agent: "agy", source: { agent: "claude", projectPath: "/project", sessionKey: "main" } },
+    };
+    const events = Events.instances[0]!;
+    events.send("hello", { permissions: [permission] });
+    await vi.advanceTimersByTimeAsync(0);
+    const requested = vi.fn(), resolved = vi.fn();
+    bridge.on("permission:requested", requested);
+    bridge.on("permission:resolved", resolved);
+    expect(requested).toHaveBeenCalledWith(permission);
+    fetchMock.mockResolvedValueOnce(response());
+    await bridge.invoke("permission:respond", permission.interactionId, { decision: "deny" });
+    expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toEqual({
+      channel: "permission:respond", args: ["child-approval", { decision: "deny" }],
+    });
+    events.send("hello", { permissions: [] });
+    expect(resolved).toHaveBeenCalledWith({ sessionKey: "child", interactionId: "child-approval" });
+  });
   it("通过宿主浏览项目目录", async () => {
     const listing = { path: "/home", parent: "/", directories: [] };
     fetchMock.mockResolvedValueOnce(response(listing));
