@@ -36,7 +36,7 @@ it.each([
 it.each([['claude', 'plan'], ['codex', 'read-only']] as const)('%s 的 %s 只允许受限委派，能力查询与准入一致', async (agent, permissionMode) => {
   const runtime = data.service.tools({ ...data.source, agent, permissionMode }, 'limited', data.abort.signal);
   const discovery = await runtime.tools!.find(tool => tool.name === 'list_agent_targets')!.execute({});
-  expect(discovery).toMatchObject(targets.map(() => ({ canExecute: false, canExecuteParallel: false })));
+  expect(discovery).toMatchObject(targets.map(() => ({ canExecute: false, canExecuteParallel: false, canExecuteScopedParallel: false })));
   await expect(callAndWait(runtime, { ...review, agent: 'claude' })).rejects.toThrow('计划模式');
   await expect(callAndWait(runtime, { tasks: data.tasks }, 'call_agents')).rejects.toThrow('计划模式');
   await callAndWait(runtime, { ...review, mode: 'read-only', agent: 'claude' });

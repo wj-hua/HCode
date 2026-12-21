@@ -88,6 +88,28 @@ it('源取消传播到两项任务，结束后的旧工具闭包不能继续写�
   expect(await readFile(join(data.project, 'ui.txt'), 'utf8')).toBe('old-ui');
 });
 
+it('受限批次检查 CLI 期间预留项目，准入失败后普通委派可立即运行', async () => {
+  const data = await fixture();
+  const checking = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  data.agents.get('agy').getStatus = async () => {
+    checking.resolve();
+    await release.promise;
+    return { kind: 'agy', found: true, version: '1.6.1' };
+  };
+  const ordinary = { agent: 'claude', mode: 'execute', prompt: '独立验证' };
+  const pending = data.batch();
+  try {
+    await checking.promise;
+    await expect(callAndWait(data.runtime, ordinary)).rejects.toThrow('project_write_busy');
+    expect(data.sent).toHaveLength(0);
+  } finally {
+    release.resolve();
+    await expect(pending).rejects.toThrow('尚未验证只读');
+  }
+  expect(await callAndWait(data.runtime, ordinary)).toMatchObject({ status: 'succeeded' });
+});
+
 it('活动批次阻止普通写入调用；全部结束后恢复直接调用', async () => {
   const data = await fixture();
   let release!: () => void;
