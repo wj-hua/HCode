@@ -53,19 +53,24 @@ export function useAgyAccount(enabled: boolean, sessionId: string | undefined, r
   return { info, error, mismatch };
 }
 
+/** 判断当前状态是否会渲染账号标签，避免窄屏次级条在加载态出现空行。 */
+export function hasAgyAccountBadge(state: AgyAccountState): boolean {
+  return Boolean(state.error || (state.info && (state.info.owner ?? state.info.login)));
+}
+
 /**
  * 工具条里的账号标签：显示会话归属账号（新会话显示当前登录账号）。
  * 账号不一致时只显示简短的「账号不一致」——工具条与模型选择同处一行，写全两个账号会把整组控件挤到下一行；
  * 完整说明由输入框上方的 AgyAccountNotice 展示。
  */
-export function AgyAccountBadge({ state }: { state: AgyAccountState }) {
+export function AgyAccountBadge({ state, className }: { state: AgyAccountState; className?: string }) {
   const { info, error, mismatch } = state;
   if (error) {
     return (
       <ControlHintTooltip title="读取 agy 账号失败" description={error}>
-        <span className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-ui-sm text-warning">
+        <span className={cn("inline-flex h-6 min-w-0 items-center gap-1 rounded-md px-1.5 text-ui-sm text-warning", className)}>
           <TriangleAlert className="size-3.5 shrink-0" aria-hidden />
-          账号未知
+          <span className="truncate">账号未知</span>
         </span>
       </ControlHintTooltip>
     );
@@ -85,6 +90,7 @@ export function AgyAccountBadge({ state }: { state: AgyAccountState }) {
         className={cn(
           "inline-flex h-6 max-w-40 min-w-0 items-center gap-1 rounded-md px-1.5 text-ui-sm",
           mismatch ? "bg-warning/10 text-warning" : "text-foreground-subtle",
+          className,
         )}
       >
         {mismatch ? <TriangleAlert className="size-3.5 shrink-0" aria-hidden /> : <UserRound className="size-3.5 shrink-0" aria-hidden />}

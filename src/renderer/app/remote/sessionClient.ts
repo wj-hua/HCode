@@ -4,6 +4,12 @@ import { readBytes, sendBytes, RESOURCE_LIMIT, type ResourceReply } from "../../
 import { openPipe, type DirectRequest } from "./directChannel";
 
 type Link = Awaited<ReturnType<typeof openPipe>>;
+export type DirectLinkPhase = "idle" | "connecting" | "connected" | "fallback" | "unsupported";
+export interface DirectLinkState {
+  phase: DirectLinkPhase;
+  detail?: string;
+}
+
 class ResourceError extends Error {}
 export class MissingResource extends ResourceError {}
 // 识图参数按消息整体提交。保留用户手动选择的普通云上传，不把传输偏好写入历史或 IPC。
@@ -27,26 +33,64 @@ export class ResourceClient {
   private tail = Promise.resolve();
   private retryAt = 0;
   private idle?: ReturnType<typeof setTimeout>;
+  private readonly listeners = new Set<() => void>();
+  private state: DirectLinkState;
 
   constructor(private readonly request: DirectRequest, private readonly signal: AbortSignal) {
-    signal.addEventListener("abort", () => this.reset(), { once: true });
+    this.state = typeof RTCPeerConnection === "undefined"
+      ? { phase: "unsupported", detail: "当前浏览器不支持设备直连" }
+      : { phase: "idle" };
+    signal.addEventListener("abort", () => this.reset("idle"), { once: true });
   }
 
-  private reset() {
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+
+  snapshot = (): DirectLinkState => this.state;
+
+  private setState(next: DirectLinkState) {
+    if (this.state.phase === next.phase && this.state.detail === next.detail) return;
+    this.state = next;
+    for (const listener of this.listeners) listener();
+  }
+
+  private reset(phase: "idle" | "fallback" = "idle", detail?: string) {
     clearTimeout(this.idle);
-    this.link?.close();
+    const previous = this.link;
     this.link = undefined;
+    previous?.close();
+    if (this.state.phase !== "unsupported") {
+      this.setState(detail ? { phase, detail } : { phase });
+    }
   }
 
   private async connect() {
     if (this.link && !this.link.signal.aborted) return this.link;
+    if (typeof RTCPeerConnection === "undefined") {
+      this.setState({ phase: "unsupported", detail: "当前浏览器不支持设备直连" });
+      throw new DirectDisconnected("当前浏览器不支持直连");
+    }
+    this.setState({ phase: "connecting" });
     const link = await openPipe(this.request, this.signal, { action: "resources" });
     link.signal.throwIfAborted();
     this.link = link;
+    this.setState({ phase: "connected" });
     const renewal = setInterval(() => {
       void this.request({ action: "renewResources", id: link.id }, link.signal).catch(link.close);
     }, 25_000);
-    link.signal.addEventListener("abort", () => clearInterval(renewal), { once: true });
+    link.signal.addEventListener("abort", () => {
+      clearInterval(renewal);
+      // 外部断连或续租失败会直接中止 link.signal；主动 reset 时已先清空 this.link。
+      if (this.link === link) {
+        clearTimeout(this.idle);
+        this.link = undefined;
+        if (!this.signal.aborted) {
+          this.setState({ phase: "fallback", detail: "直连已断开，将回退云中继" });
+        }
+      }
+    }, { once: true });
     return link;
   }
 
@@ -66,13 +110,17 @@ export class ResourceClient {
       } catch (error) {
         this.signal.throwIfAborted();
         if (error instanceof ResourceError) throw error;
-        this.reset();
+        const isDisconnect = error instanceof DirectDisconnected ||
+          (error instanceof DOMException && ["NetworkError", "OperationError", "InvalidStateError", "AbortError"].includes(error.name));
+        this.reset(
+          isDisconnect ? "fallback" : "idle",
+          isDisconnect && error instanceof Error && error.message ? error.message : undefined,
+        );
         signal?.throwIfAborted();
-        if (!(error instanceof DirectDisconnected ||
-          (error instanceof DOMException && ["NetworkError", "OperationError", "InvalidStateError", "AbortError"].includes(error.name)))) throw error;
+        if (!isDisconnect) throw error;
         this.retryAt = Date.now() + COOLDOWN_MS;
       } finally {
-        if (this.link) this.idle = setTimeout(() => this.reset(), IDLE_MS);
+        if (this.link) this.idle = setTimeout(() => this.reset("idle"), IDLE_MS);
       }
     });
     this.tail = task.then(() => {}, () => {});
@@ -84,6 +132,13 @@ export class ResourceClient {
     void this.enqueue(async () => true).catch(() => {
       if (!this.signal.aborted) console.warn("会话资源预连接失败");
     });
+  }
+
+  /** 用户在通道面板手动重测直连时跳过冷却并立即尝试建连。 */
+  probe() {
+    if (this.state.phase === "unsupported") return;
+    this.retryAt = 0;
+    this.warm();
   }
 
   private receive(command: object, signal?: AbortSignal) {

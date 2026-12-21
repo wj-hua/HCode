@@ -22,7 +22,7 @@ import { WORK_MODES, useWorkMode, submissionForMode } from "./workMode";
 import { AgentBadge } from "../AgentBadge";
 import { DraftContextBar } from "./DraftContextBar";
 import { UsageIndicator } from "./UsageIndicator";
-import { AgyAccountBadge, AgyAccountNotice, useAgyAccount } from "./AgyAccountBadge";
+import { AgyAccountBadge, AgyAccountNotice, hasAgyAccountBadge, useAgyAccount } from "./AgyAccountBadge";
 import { QueuedMessages } from "./QueuedMessages";
 import { PromptSuggestionHint } from './PromptSuggestionHint';
 import { promptSuggestionKeyAction, usePromptSuggestion } from './usePromptSuggestion';
@@ -462,6 +462,14 @@ export function Composer({
   const canSend = Boolean(text.trim() || images.length > 0 || files.length > 0);
 
   const agyAccount = useAgyAccount(conversation.agent === "agy", conversation.sessionId, conversation.runState);
+  const showDelegationBadge = Boolean(
+    agentDelegation &&
+      !conversation.compareId &&
+      (conversation.agent === "claude" || conversation.agent === "codex"),
+  );
+  const showAgyBadge = conversation.agent === "agy" && hasAgyAccountBadge(agyAccount);
+  // 手机窄屏将云中继通道切换与只读状态移到上方次级条，避免挤占主操作行导致文字重叠。
+  const showNarrowMetaBar = narrow && (directFiles.enabled || showDelegationBadge || showAgyBadge);
   const submission = submissionForMode(workMode, { text, imageCount: images.length, fileCount: files.length, busy: running || conversation.queue.length > 0, activeCollaboration: Boolean(activeCollaboration) });
   const attachmentBlocked = submissionForMode("collaboration", { text: "goal", imageCount: images.length, fileCount: files.length, busy: false, activeCollaboration: false }).reason;
 
@@ -808,6 +816,38 @@ export function Composer({
           event.target.value = "";
         }}
       />
+      {/* 窄屏次级条：仅在存在 GTools 云中继通道或只读状态时展示，普通 VPS + SSH 无状态时保持单行紧凑 */}
+      {showNarrowMetaBar ? (
+        <div
+          className="composer-toolbar-meta flex min-w-0 items-center justify-between gap-2 border-b border-border/60 pb-1.5"
+          data-composer-meta-bar
+        >
+          {directFiles.enabled ? (
+            <DirectTransferChannelControl
+              channel={uploadChannel}
+              nodeName={directFiles.nodeName}
+              directStatus={directFiles.directStatus}
+              narrow={narrow}
+              onChannelChange={setUploadChannel}
+              onProbeDirect={directFiles.probeDirect}
+              onCloseAutoFocus={restoreInputFocus}
+            />
+          ) : null}
+          {showDelegationBadge || showAgyBadge ? (
+            <div className={cn("flex min-w-0 items-center gap-1.5", directFiles.enabled && "ml-auto justify-end")}>
+              {showDelegationBadge ? (
+                <span
+                  className="inline-flex h-6 min-w-0 items-center truncate px-1.5 text-ui-xs text-foreground-subtle"
+                  title="普通对话可调用其他 AI（设置 → AI 委派）"
+                >
+                  委派已开启
+                </span>
+              ) : null}
+              {showAgyBadge ? <AgyAccountBadge state={agyAccount} className="max-w-full text-ui-xs" /> : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       {/* 工具条照 ZCode ChatPromptEditor：左侧 + / 权限模式，右侧模型与思考强度合并入口 / 发送 */}
       <div className="composer-toolbar group/toolbar flex flex-wrap items-end gap-3">
         <div className="composer-toolbar-primary flex min-w-0 flex-wrap items-center">
@@ -824,17 +864,19 @@ export function Composer({
                 <PlusIcon className="size-4" />
               </Button>
             </ControlHintTooltip>
-            {directFiles.enabled ? (
+            {!narrow && directFiles.enabled ? (
               <DirectTransferChannelControl
                 channel={uploadChannel}
                 nodeName={directFiles.nodeName}
+                directStatus={directFiles.directStatus}
                 narrow={narrow}
                 onChannelChange={setUploadChannel}
+                onProbeDirect={directFiles.probeDirect}
                 onCloseAutoFocus={restoreInputFocus}
               />
             ) : null}
             {!conversation.compareId && !isRemote ? <WorkModeMenu mode={workMode} onMode={mode => useWorkMode.getState().select(conversation.viewId, mode)} onClose={restoreInputFocus} /> : null}
-            {agentDelegation && !conversation.compareId && (conversation.agent === "claude" || conversation.agent === "codex") ? <span className="text-ui-sm text-foreground-subtle" title="普通对话可调用其他 AI（设置 → AI 委派）">委派已开启</span> : null}
+            {!narrow && showDelegationBadge ? <span className="text-ui-sm text-foreground-subtle" title="普通对话可调用其他 AI（设置 → AI 委派）">委派已开启</span> : null}
             <DropdownMenu>
               <ControlHintTooltip title="权限模式">
                 <DropdownMenuTrigger asChild>
@@ -876,9 +918,9 @@ export function Composer({
           </div>
         </div>
         <div className="composer-toolbar-secondary ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
-            <span className="flex min-w-0 flex-wrap items-center justify-end gap-1 empty:hidden">
-              {conversation.agent === "agy" ? <AgyAccountBadge state={agyAccount} /> : null}
+          <div className={cn("flex min-w-0 flex-wrap items-center justify-end gap-1", narrow && "w-full")}>
+            <span className={cn("flex min-w-0 flex-wrap items-center justify-end gap-1 empty:hidden", narrow && "flex-1")}>
+              {!narrow && showAgyBadge ? <AgyAccountBadge state={agyAccount} /> : null}
               <UsageIndicator usage={conversation.usage} />
               {modelGroups.length > 0 ? <ModelConfigSelect
                 composerOptions={{
@@ -912,7 +954,8 @@ export function Composer({
                 onValueChange={(value) => void setModel(value === DEFAULT_MODEL_VALUE ? "" : value)}
                 tooltipTitle={intl.formatMessage({ id: "chat.toolbar.model.label" })}
                 labelVisibilityClassName="inline-flex"
-                triggerLabelClassName={cn("block min-w-0 text-left [&>span]:max-w-full [&>span>span]:block [&>span>span]:truncate", narrow ? "max-w-32" : "max-w-48")}
+                triggerClassName={narrow ? "min-w-0 max-w-full shrink" : undefined}
+                triggerLabelClassName={cn("block min-w-0 text-left [&>span]:max-w-full [&>span>span]:block [&>span>span]:truncate", narrow ? "flex-1" : "max-w-48")}
                 focusSelectorOnClose={COMPOSER_INPUT_SELECTOR}
               /> : null}
             </span>
