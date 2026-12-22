@@ -111,6 +111,41 @@ describe("Codex 异步回答", () => {
     expect(conversation().asyncAnswerStates?.[question.id]).toBe("sent");
   });
 
+  it("只附图片也能作答，运行中和空闲时图片都随原生回复送出", async () => {
+    const image = { data: "aW1n", mimeType: "image/png", name: "截图.png" };
+    const expected = expect.objectContaining({ sessionKey: "live", text: expect.stringContaining('"answer":"见附图"'), images: [image] });
+    const replyWithImage = () => useAppStore.getState().answerAsyncQuestion(VIEW, question.id, "", [image]);
+    setup("running");
+    invoke.mockResolvedValueOnce({ delivered: true });
+    await replyWithImage();
+    expect(invoke).toHaveBeenLastCalledWith("chat:steer", expected);
+    setup("idle");
+    invoke.mockResolvedValueOnce({});
+    await replyWithImage();
+    expect(invoke).toHaveBeenLastCalledWith("chat:send", expected);
+    expect(conversation().asyncAnswerStates?.[question.id]).toBe("sent");
+  });
+
+  it("没有文字和图片时拒绝提交", async () => {
+    setup("running");
+    await expect(useAppStore.getState().answerAsyncQuestion(VIEW, question.id, " ")).rejects.toThrow("当前问题已不可回复");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("关闭提问不发送任何内容，也不改动正在发送的回答", async () => {
+    setup("running");
+    useAppStore.getState().dismissAsyncQuestion(VIEW, question.id);
+    expect(conversation().asyncAnswerStates?.[question.id]).toBe("dismissed");
+    expect(invoke).not.toHaveBeenCalled();
+    setup("running");
+    const settle = deferredSteer();
+    const pending = reply();
+    useAppStore.getState().dismissAsyncQuestion(VIEW, question.id);
+    expect(conversation().asyncAnswerStates?.[question.id]).toBe("sending");
+    settle({ delivered: true });
+    await pending;
+  });
+
   it("投递被拒保留问题，回合结束后可重试为新消息", async () => {
     setup("running");
     invoke.mockResolvedValueOnce({ delivered: false, reason: "回合已结束" });
@@ -120,5 +155,35 @@ describe("Codex 异步回答", () => {
     invoke.mockResolvedValueOnce({});
     await reply();
     expect(invoke).toHaveBeenLastCalledWith("chat:send", expect.objectContaining({ sessionKey: "live", text: expect.stringContaining("提交吗？") }));
+  });
+});
+
+describe("对话内提问附图", () => {
+  const image = { data: "aW1n", mimeType: "image/png", name: "截图.png" };
+  const answer = { interactionId: "ask-1", decision: { decision: "allow" as const, updatedInput: { answers: { "能发截图吗？": "见附图" } } } };
+  const reply = () => useAppStore.getState().answerWithImages("live", answer, "「能发截图吗？」附图 1 张", [image]);
+
+  it("答案和图片在同一次请求里提交，投递后不进入队列", async () => {
+    const settle = deferredSteer();
+    const pending = reply();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith("chat:steer", { sessionKey: "live", text: "「能发截图吗？」附图 1 张", images: [image], answer });
+    settle({ delivered: true });
+    await pending;
+    expect(conversation().queue).toEqual([]);
+  });
+
+  it("图片未投递时只把图片退回队列，不重复携带答案", async () => {
+    const settle = deferredSteer();
+    const pending = reply();
+    settle({ delivered: false, reason: "当前 Claude CLI 版本不支持停止时撤回插话" });
+    await pending;
+    expect(conversation().queue).toEqual([{ id: expect.any(String), text: "「能发截图吗？」附图 1 张", images: [image], files: [] }]);
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining("已加入待发送队列"), expect.anything());
+  });
+
+  it("会话已关闭时报告原因，不发送", async () => {
+    await expect(useAppStore.getState().answerWithImages("gone", answer, "附图", [image])).rejects.toThrow("会话已关闭");
+    expect(invoke).not.toHaveBeenCalled();
   });
 });

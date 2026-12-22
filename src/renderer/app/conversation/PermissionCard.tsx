@@ -1,7 +1,7 @@
 // 工具审批卡片：普通工具复用 ZCode 的 PermissionDialog；AskUserQuestion / ExitPlanMode 用专用卡片。
 import { CheckIcon, ClipboardListIcon, MessageCircleQuestionIcon } from "lucide-react";
 import { useMemo, useState } from "react";
-import type { PermissionDecision, PermissionRequestEvent } from "@hcode/shared/types";
+import type { ImageInput, PermissionDecision, PermissionRequestEvent } from "@hcode/shared/types";
 import type { ZCodePermissionOption, ZCodePermissionRequest } from "@zcode/shared";
 import { Button } from "@/components/ui/button.js";
 import { toast } from "@/components/ui/toast.js";
@@ -9,8 +9,10 @@ import { Textarea } from "@/components/ui/textarea.js";
 import { MessageResponse } from "@/components/ai-elements/message.js";
 import { cn } from "@/components/lib/utils.js";
 import { PermissionDialog } from "@/PermissionDialog.js";
+import { IMAGE_ONLY_ANSWER } from "../composer/imageInput";
 import { errorMessage, useAppStore } from "../store/appStore";
 import { useUiStore } from "../store/uiStore";
+import { AddImageButton, answerImageDropHandlers, AnswerThumbnails, readAnswerImages } from "./AnswerImages";
 
 /** 沿用原审批 ID，成功后等待宿主撤下卡片，发送失败允许原地重试。委派计划不能切换主会话权限。 */
 function usePermissionDecision(request: PermissionRequestEvent) {
@@ -120,8 +122,22 @@ function readQuestions(input: Record<string, unknown>): Question[] {
   );
 }
 
+/** 图片和答案分两条原生消息到达，用题目说明每张图属于哪一题。 */
+function answerImagesText(questions: readonly Question[], images: Record<string, ImageInput[]>): string {
+  const lines = questions.flatMap(({ question }) => images[question]?.length ? [`「${question}」附图 ${images[question].length} 张`] : []);
+  return lines.length > 1 ? `提问的附图，按以下顺序排列：\n${lines.join("\n")}` : lines.join("");
+}
+
 function QuestionCard({ request }: { request: PermissionRequestEvent }) {
-  const { submit, submitting } = usePermissionDecision(request);
+  const { submit, submitting: responding } = usePermissionDecision(request);
+  const answerWithImages = useAppStore(state => state.answerWithImages);
+  // 委派子会话没有自己的输入框和待发送队列，图片未投递时无处退回，只收文字。
+  const canAttach = !request.delegation;
+  const [images, setImages] = useState<Record<string, ImageInput[]>>({});
+  const [readingQuestion, setReadingQuestion] = useState<string | null>(null);
+  const [imageErrors, setImageErrors] = useState<Record<string, string>>({});
+  const [sendingImages, setSendingImages] = useState(false);
+  const submitting = responding || sendingImages;
   const questions = useMemo(() => readQuestions(request.input), [request.input]);
   const [selected, setSelected] = useState<Record<string, string[]>>({});
   const [other, setOther] = useState<Record<string, string>>({});
@@ -131,7 +147,7 @@ function QuestionCard({ request }: { request: PermissionRequestEvent }) {
       const picks = [...(selected[q.question] ?? [])];
       const custom = other[q.question]?.trim();
       if (custom) picks.push(custom);
-      return [q.question, picks.join(", ")];
+      return [q.question, picks.join(", ") || (images[q.question]?.length ? IMAGE_ONLY_ANSWER : "")];
     }),
   );
   const complete = questions.every((q) => answers[q.question]);
@@ -149,6 +165,31 @@ function QuestionCard({ request }: { request: PermissionRequestEvent }) {
     if (!question.multiSelect) setOther((state) => ({ ...state, [question.question]: "" }));
   };
 
+  const addImages = async (question: string, files: readonly File[]) => {
+    if (!files.length || submitting || readingQuestion !== null) return;
+    setReadingQuestion(question);
+    const added = await readAnswerImages(files);
+    setReadingQuestion(null);
+    if (added.images.length) setImages(state => ({ ...state, [question]: [...(state[question] ?? []), ...added.images] }));
+    setImageErrors(state => ({ ...state, [question]: added.error }));
+  };
+
+  const submitAnswers = async () => {
+    const decision: PermissionDecision = { decision: "allow", updatedInput: { ...request.input, answers } };
+    const attached = questions.flatMap(({ question }) => images[question] ?? []);
+    if (!attached.length) return submit(decision);
+    setSendingImages(true);
+    try {
+      await answerWithImages(request.sessionKey, { interactionId: request.interactionId, decision }, answerImagesText(questions, images), attached);
+      // 仍停在这里说明答案没有送达，而图片已退回待发送队列；清空以免再次提交时重复。
+      setImages({});
+    } catch (error) {
+      toast(`回答失败，${errorMessage(error)}。请重试`, { variant: "warning" });
+    } finally {
+      setSendingImages(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4">
       <div className="flex items-center gap-2 text-ui-base font-medium text-foreground">
@@ -156,7 +197,8 @@ function QuestionCard({ request }: { request: PermissionRequestEvent }) {
         需要你做个选择
       </div>
       {questions.map((question) => (
-        <div key={question.question} className="flex flex-col gap-2">
+        <div key={question.question} className="flex flex-col gap-2"
+          {...(canAttach ? answerImageDropHandlers(files => void addImages(question.question, files)) : {})}>
           <div className="text-ui-base text-foreground">
             {question.header ? (
               <span className="mr-2 rounded-md bg-surface px-1.5 py-0.5 text-ui-sm text-foreground-subtle">
@@ -211,6 +253,14 @@ function QuestionCard({ request }: { request: PermissionRequestEvent }) {
               className="h-9 rounded-lg border border-input-border bg-input px-3 text-ui-base text-foreground outline-none focus:border-input-border-focused"
             />
           </div>
+          {canAttach ? (
+            <>
+              <AnswerThumbnails images={images[question.question] ?? []} onRemove={submitting ? undefined : index =>
+                setImages(state => ({ ...state, [question.question]: (state[question.question] ?? []).filter((_, position) => position !== index) }))} />
+              {imageErrors[question.question] ? <p role="alert" className="whitespace-pre-wrap text-ui-sm text-destructive [overflow-wrap:anywhere]">{imageErrors[question.question]}</p> : null}
+              <div><AddImageButton disabled={submitting || readingQuestion !== null} reading={readingQuestion === question.question} onFiles={files => void addImages(question.question, files)} /></div>
+            </>
+          ) : null}
         </div>
       ))}
       <div className="flex justify-end gap-2">
@@ -229,14 +279,9 @@ function QuestionCard({ request }: { request: PermissionRequestEvent }) {
         </Button>
         <Button
           size="lg"
-          disabled={!complete || submitting}
+          disabled={!complete || submitting || readingQuestion !== null}
           className="bg-brand text-foreground-inverse hover:bg-brand/80"
-          onClick={() => {
-            void submit({
-              decision: "allow",
-              updatedInput: { ...request.input, answers },
-            });
-          }}
+          onClick={() => void submitAnswers()}
         >
           提交
         </Button>
