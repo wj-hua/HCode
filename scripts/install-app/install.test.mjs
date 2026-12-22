@@ -2,10 +2,12 @@
 import fs from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installApp } from "./install.mjs";
+import { signLocalBuild } from "./signing.mjs";
+import { validateSigningScope } from "./bundle.mjs";
 
 const BUNDLE_ID = "com.mino.hcode";
 const temporaryRoots = [];
@@ -42,6 +44,34 @@ async function fixture() {
 }
 
 describe.skipIf(process.platform !== "darwin")("本机 App 安装", () => {
+  it("新包缺少网络用途时在调用签名和替换之前失败", async () => {
+    const options = await fixture();
+    await expect(signLocalBuild({
+      app: options.source, buildDirectory: dirname(options.source), bundleId: options.bundleId, version: options.version,
+    })).rejects.toThrow("NSLocalNetworkUsageDescription");
+    await expect(fs.stat(options.target)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("允许包内链接，拒绝指向包外的主程序目录", async () => {
+    const { source } = await fixture();
+    const directory = dirname(source);
+    await validateSigningScope(source, directory);
+    const executables = join(source, "Contents", "MacOS");
+    const external = join(directory, "external");
+    await fs.rename(executables, external);
+    await fs.symlink(external, executables);
+    await expect(validateSigningScope(source, directory)).rejects.toThrow("包外");
+  });
+
+  it("缺少证书指纹时在处理二进制之前停止", async () => {
+    const { source, bundleId, version } = await fixture();
+    await executeFile("/usr/bin/plutil", [
+      "-insert", "NSLocalNetworkUsageDescription", "-string", "测试局域网", join(source, "Contents/Info.plist"),
+    ]);
+    await expect(signLocalBuild({ app: source, buildDirectory: dirname(source), bundleId, version }))
+      .rejects.toThrow("HCODE_SIGN_IDENTITY");
+  });
+
   it("首次安装到固定目标，保留可执行权限和链接且不留下临时 App", async () => {
     const options = await fixture();
     const result = await installApp(options);

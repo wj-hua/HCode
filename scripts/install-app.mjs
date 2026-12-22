@@ -8,6 +8,7 @@ import builderConfig from "../electron-builder.config.cjs";
 import { bundleDigest, pathStatus, validateBundle } from "./install-app/bundle.mjs";
 import { installApp } from "./install-app/install.mjs";
 import { assertExternalInstaller, quitInstalledApp, withInstallerLock } from "./install-app/runtime.mjs";
+import { resolveSigningIdentity, signLocalBuild } from "./install-app/signing.mjs";
 
 const PROJECT_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const APP_NAME = `${builderConfig.productName}.app`;
@@ -19,6 +20,9 @@ const USAGE = `用法：pnpm install:app [--verify-only | --help]
 默认：构建 ARM64 App，正常退出旧版，压缩备份并替换 ${INSTALL_TARGET}。
 --verify-only  只构建及校验安装包，随后清理临时产物，不退出或替换正式应用。
 --help         显示帮助，不执行构建或安装。
+
+首次本机签名请设置 HCODE_SIGN_IDENTITY 为 Apple Development 证书的完整 40 位指纹。
+后续默认沿用已安装 HCode 的有效开发签名。
 
 压缩备份：${BACKUP_DIRECTORY}（成功安装后最多保留最近 2 份）
 请在 HCode 之外的终端执行正式安装；安装会正常退出 HCode。
@@ -40,11 +44,15 @@ async function buildAndInstall(verifyOnly) {
   const buildDirectory = await fs.mkdtemp(join(CACHE_DIRECTORY, "build-"));
   try {
     const packageInfo = JSON.parse(await fs.readFile(join(PROJECT_ROOT, "package.json"), "utf8"));
+    const identity = await resolveSigningIdentity(INSTALL_TARGET, builderConfig.appId, process.env.HCODE_SIGN_IDENTITY);
     console.log("[install:app] 构建并打包 ARM64 应用…");
     await run("pnpm", ["build"]);
     await run("pnpm", ["exec", "electron-builder", "--config", "electron-builder.config.cjs", "--mac", "--arm64", "--dir", "--publish", "never", `--config.directories.output=${buildDirectory}`]);
     const source = join(buildDirectory, "mac-arm64", APP_NAME);
-    await validateBundle(source, builderConfig.appId, packageInfo.version);
+    await signLocalBuild({
+      app: source, buildDirectory, bundleId: builderConfig.appId, version: packageInfo.version, identity,
+    });
+    console.log("[install:app] 本地网络用途、主程序 UUID 和 Apple Development 签名校验通过。");
     if (verifyOnly) {
       console.log(`[install:app] 构建校验通过：${packageInfo.version}，内容 SHA-256：${await bundleDigest(source)}`);
       return;

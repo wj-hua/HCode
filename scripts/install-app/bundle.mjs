@@ -40,7 +40,27 @@ export async function validateBundle(path, bundleId, expectedVersion) {
   if (!binary.isFile() || !binary.size || !(binary.mode & EXECUTABLE_PERMISSION) || !archive.isFile() || !archive.size) {
     throw new Error(`应用缺少有效的可执行文件或 app.asar：${path}`);
   }
-  return { version, executable };
+  return { version, executable, localNetworkUsage: info.NSLocalNetworkUsageDescription };
+}
+
+/** 签名库会跟随目录链接。先检查实际目标，只允许临时构建中同一 App 内的链接（如 Framework 版本）。 */
+export async function validateSigningScope(app, buildDirectory) {
+  const root = await fs.realpath(app);
+  const buildRoot = await fs.realpath(buildDirectory);
+  if (!root.startsWith(`${buildRoot}/`) || !(await fs.lstat(app)).isDirectory()) {
+    throw new Error("只能签名构建目录内的应用副本");
+  }
+  async function visit(directory) {
+    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) await visit(path);
+      if (!entry.isSymbolicLink()) continue;
+      const target = await fs.realpath(path);
+      if (!target.startsWith(`${root}/`)) throw new Error(`签名链接指向包外：${path}`);
+      if (directory === target || directory.startsWith(`${target}/`)) throw new Error(`签名链接指向上级目录：${path}`);
+    }
+  }
+  await visit(root);
 }
 
 /** 比较复制前后的完整文件内容、权限及链接；不跟随包内符号链接。 */
