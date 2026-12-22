@@ -12,7 +12,10 @@ module.exports = {
     target: [{ target: "dmg", arch: ["arm64"] }],
     icon: "resources/icon.icns",
     category: "public.app-category.developer-tools",
-    // 本地自用构建不签名
+    extendInfo: {
+      NSLocalNetworkUsageDescription: "HCode 和你启动的开发工具需要访问局域网，用于连接本地服务、调试设备和直传文件。",
+    },
+    // 不让 builder 自动选择证书。install:app 在主程序 UUID 确定后单独签署本机包。
     identity: null,
     darkModeSupport: true,
   },

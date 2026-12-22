@@ -55,7 +55,7 @@ pnpm dist         # 打包未签名 DMG 到 release/
 pnpm install:app  # 本机 ARM64 构建、校验并安装到 /Applications/HCode.app
 ```
 
-- **本机更新**：请在 HCode 之外的系统终端运行 `pnpm install:app`（仅验证打包可用 `--verify-only`）。备份、锁文件与故障恢复细节见 [开发与安装规范](docs/development.md)。
+- **本机更新**。首次升级到签名版前，按[本机开发签名](docs/development.md#本机开发签名)选择 Apple Development 证书。请在 HCode 之外的系统终端运行 `pnpm install:app`。仅验证打包时加 `--verify-only`，不会退出正在使用的 HCode。
 - **首次打开未签名应用**：如被系统拦截，右键 `HCode.app` →「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/HCode.app`。
 - **开发调试**：`HCODE_CDP_PORT=9229 pnpm dev` 开启远程调试端口；`HCODE_DEBUG=1` 打印 Claude 子进程 stderr。
 
