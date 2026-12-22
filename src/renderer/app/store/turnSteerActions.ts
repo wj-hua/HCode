@@ -1,7 +1,7 @@
 // 回合进行中插话（turn steer）：能投递时消息直接进入当前回合；不能投递时退回待发送队列，内容不丢失。
 // 是否真正可投递由主进程按 CLI 能力和原生回合状态判定，这里只排除注定无法插话的输入。
 import { AGENTS } from "@hcode/shared/agents";
-import type { ChatSteerResult } from "@hcode/shared/types";
+import type { ChatSteerParams, ChatSteerResult } from "@hcode/shared/types";
 import type { AppState, Conversation, QueuedMessage } from "./appStore";
 import type { InvokeMap } from "@hcode/shared/ipc";
 import { hcode } from "../bridge";
@@ -30,6 +30,7 @@ export function canSteer(conv: Conversation, text: string): boolean {
 /**
  * 发起插话并等待主进程结算（Claude 要等到下一个工具间隙）。等待期间消息显示在“正在引导”列表；
  * 未投递时提示原因并交回待发送队列，会话已空闲时由队列立即补发。
+ * answer 随插话提交一个待答提问的文字答案，退回队列的只有插话本身。
  */
 export async function steerConversation(
   viewId: string,
@@ -37,6 +38,7 @@ export async function steerConversation(
   get: () => AppState,
   patch: PatchConversation,
   returnToQueue: ReturnToQueue,
+  answer?: ChatSteerParams["answer"],
 ): Promise<void> {
   const conv = get().conversations[viewId];
   if (!conv?.sessionKey) return;
@@ -61,6 +63,7 @@ export async function steerConversation(
     text: message.text,
     ...(message.images.length ? { images: message.images } : {}),
     ...(message.files.length ? { files: message.files } : {}),
+    ...(answer ? { answer } : {}),
   };
   let result: ChatSteerResult;
   try {

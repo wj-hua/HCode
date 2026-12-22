@@ -364,6 +364,8 @@ export interface ChatSteerParams {
   text: string;
   images?: ImageInput[];
   files?: FileInput[];
+  /** 插话是某个待答提问的附图时一并提交答案。原生答案只能是文字，适配层须先放入插话再作答，让两者在同一间隙到达。 */
+  answer?: { interactionId: string; decision: PermissionDecision };
 }
 
 /**

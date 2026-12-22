@@ -306,7 +306,11 @@ export class ClaudeAgent implements AgentProvider {
   }
 
   steer(sessionKey: string, params: ChatSteerParams): Promise<ChatSteerResult> {
-    return this.require(sessionKey).steer(params.text, params.images, params.files);
+    const session = this.require(sessionKey);
+    // 插话要等提问这个工具结束才会投递，必须先入队再作答；等投递结果再作答会互相等待。
+    const delivery = session.steer(params.text, params.images, params.files);
+    if (params.answer) session.respondPermission(params.answer.interactionId, params.answer.decision);
+    return delivery;
   }
 
   async stopBackgroundTask(sessionKey: string, taskId: string) {

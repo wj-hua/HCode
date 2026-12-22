@@ -14,6 +14,7 @@ import type {
   ConversationRow,
   FileInput,
   ForkMode,
+  ChatSteerParams,
   ImageInput,
   NotificationEvent,
   PermissionDecision,
@@ -49,6 +50,7 @@ type ProgressCapableBridge = typeof hcode & {
 };
 import { playNotificationSound } from "../notificationSound";
 import { drafts, fileDrafts, imageDrafts } from "../composer/drafts";
+import { IMAGE_ONLY_ANSWER } from "../composer/imageInput";
 import { usePromptSuggestionStore } from '../composer/promptSuggestionStore';
 import { discardPersisted, loadQueue, saveQueue } from "../composer/persist";
 import { useUiStore } from "./uiStore";
@@ -138,8 +140,8 @@ export interface Conversation {
   steering?: QueuedMessage[];
   /** 远程端正在上传图片并提交消息时的实时进度。 */
   sendingUpload?: SendingUploadState;
-  /** RPC 返回和原生 userMessage 回显之间也须防止重复提交。 */
-  asyncAnswerStates?: Record<string, "sending" | "sent">;
+  /** RPC 返回和原生 userMessage 回显之间也须防止重复提交；dismissed 是用户在本窗口关闭的提问，不通知 Codex。 */
+  asyncAnswerStates?: Record<string, "sending" | "sent" | "dismissed">;
   /** 队列暂停原因：用户停止或本轮出错后不再自动发送，等用户点「继续」。 */
   queuePaused?: "stopped" | "error";
   /** 多 CLI 对比：同一组会话共用同一个 id，界面并排显示。 */
@@ -205,7 +207,10 @@ export interface AppState {
   steer(text: string, images: ImageInput[], files: FileInput[]): void;
   /** 把一条排队消息立即插话进当前回合。 */
   steerQueued(id: string): void;
-  answerAsyncQuestion(viewId: string, id: string, answer: string): Promise<void>;
+  /** 文字和图片至少一项；未送达时抛出原因并保留问题。 */
+  answerAsyncQuestion(viewId: string, id: string, answer: string, images?: ImageInput[]): Promise<void>;
+  /** 只收起提问卡片，不向 Codex 发送内容；正在发送或已送达的回答不受影响。 */
+  dismissAsyncQuestion(viewId: string, id: string): void;
   removeQueued(id: string): void;
   /** 取消暂停，空闲时立即发送队首。 */
   resumeQueue(): void;
@@ -216,6 +221,8 @@ export interface AppState {
   setEffort(effort: string): Promise<void>;
   setCodexSpeed(speed: CodexSpeed): Promise<void>;
   respondPermission(interactionId: string, decision: PermissionDecision): Promise<void>;
+  /** 回答对话内提问并附图。答案和图片一起提交；图片未投递时进入待发送队列并提示原因。 */
+  answerWithImages(sessionKey: string, answer: NonNullable<ChatSteerParams["answer"]>, text: string, images: ImageInput[]): Promise<void>;
   addProject(): Promise<void>;
   setProjectPinned(path: string, pinned: boolean): Promise<void>;
   removeProject(path: string): Promise<void>;
@@ -1318,10 +1325,11 @@ export const useAppStore = create<AppState>((set, get) => {
       void steerConversation(conv.viewId, { id: crypto.randomUUID(), text, images, files }, get, patchConversation, returnToQueue);
     },
 
-    async answerAsyncQuestion(viewId, id, answer) {
+    async answerAsyncQuestion(viewId, id, answer, images = []) {
       const conv = get().conversations[viewId];
       const question = conv && pendingAsyncQuestions(conv.rows).find(item => item.id === id);
-      if (!question || !conv || conv.agent !== "codex" || !answer.trim()) throw new Error("当前问题已不可回复");
+      const reply = answer.trim() || (images.length ? IMAGE_ONLY_ANSWER : "");
+      if (!question || !conv || conv.agent !== "codex" || !reply) throw new Error("当前问题已不可回复");
       if (conv.asyncAnswerStates?.[id]) return;
       const mark = (status?: "sending" | "sent") => {
         const current = get().conversations[viewId];
@@ -1331,14 +1339,14 @@ export const useAppStore = create<AppState>((set, get) => {
         else delete states[id];
         patchConversation(viewId, { asyncAnswerStates: states });
       };
-      const text = encodeAsyncReply(question, answer.trim());
+      const text = encodeAsyncReply(question, reply);
       mark("sending");
       try {
         if (conv.runState === "running" || conv.runState === "awaitingApproval") {
           if (!conv.sessionKey) throw new Error("无法连接当前回合，请刷新后重试");
-          const result = await hcode.invoke("chat:steer", { sessionKey: conv.sessionKey, text });
+          const result = await hcode.invoke("chat:steer", { sessionKey: conv.sessionKey, text, ...(images.length ? { images } : {}) });
           if (!result.delivered) throw new Error(result.reason);
-        } else if (!await sendConversation(viewId, text, [], [])) {
+        } else if (!await sendConversation(viewId, text, images, [])) {
           throw new Error(get().conversations[viewId]?.error ?? "回复未发送，请重试");
         }
         mark("sent");
@@ -1346,6 +1354,12 @@ export const useAppStore = create<AppState>((set, get) => {
         mark();
         throw error;
       }
+    },
+
+    dismissAsyncQuestion(viewId, id) {
+      const conv = get().conversations[viewId];
+      if (!conv || conv.asyncAnswerStates?.[id]) return;
+      patchConversation(viewId, { asyncAnswerStates: { ...conv.asyncAnswerStates, [id]: "dismissed" } });
     },
 
     steerQueued(id) {
@@ -1422,6 +1436,12 @@ export const useAppStore = create<AppState>((set, get) => {
 
     async respondPermission(interactionId, decision) {
       await hcode.invoke("permission:respond", interactionId, decision);
+    },
+
+    async answerWithImages(sessionKey, answer, text, images) {
+      const conv = Object.values(get().conversations).find(item => item.sessionKey === sessionKey);
+      if (!conv) throw new Error("会话已关闭");
+      await steerConversation(conv.viewId, { id: crypto.randomUUID(), text, images, files: [] }, get, patchConversation, returnToQueue, answer);
     },
 
     async addProject() {

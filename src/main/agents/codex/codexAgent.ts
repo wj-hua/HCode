@@ -570,8 +570,12 @@ export class CodexAgent implements AgentProvider {
     await this.sessions.get(sessionKey)?.interrupt();
   }
 
-  steer(sessionKey: string, params: ChatSteerParams): Promise<ChatSteerResult> {
-    return this.require(sessionKey).steer(params.text, params.images, params.files);
+  async steer(sessionKey: string, params: ChatSteerParams): Promise<ChatSteerResult> {
+    const session = this.require(sessionKey);
+    // turn/steer 接受后即返回，不等提问结束；确认图片入队后再作答，未入队时答案仍要送达。
+    const result = await session.steer(params.text, params.images, params.files);
+    if (params.answer) session.respondPermission(params.answer.interactionId, params.answer.decision);
+    return result;
   }
 
   setPermissionMode(sessionKey: string, mode: PermissionMode) {

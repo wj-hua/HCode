@@ -28,6 +28,7 @@ import { QueuedMessages } from "./QueuedMessages";
 import { PromptSuggestionHint } from './PromptSuggestionHint';
 import { promptSuggestionKeyAction, usePromptSuggestion } from './usePromptSuggestion';
 import { drafts, fileDrafts, imageDrafts } from "./drafts";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, readImage } from "./imageInput";
 import { draftKey, loadDraft, saveDraft } from "./persist";
 import { ImageAttachments } from "../ImageAttachments";
 import { FileAttachments, type FileUploadItem } from "../FileAttachments";
@@ -76,22 +77,7 @@ const COMPOSER_INPUT_SELECTOR = "[data-composer-input]";
 const DEFAULT_MODEL_VALUE = "__default__";
 
 
-// 三个 CLI 的模型都支持的图片格式；5MB 是 Claude API 的单图上限
-const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_STAGED_BYTES = 20 * 1024 * 1024;
-
-function readImage(file: File): Promise<ImageInput> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const url = String(reader.result);
-      resolve({ data: url.slice(url.indexOf(",") + 1), mimeType: file.type, name: file.name || "图片" });
-    };
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
 
 function readBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
