@@ -1,5 +1,5 @@
 // 从实际请求边界检查 HTML、相对资源及文件访问隔离。
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -20,7 +20,7 @@ async function fixture() {
   await writeFile(join(project, ".env"), "PRIVATE_VALUE=secret");
   await writeFile(join(root, "outside.js"), "secret");
   await symlink(join(root, "outside.js"), join(project, "escape.js"));
-  return { root, project, path: join(project, "design", "页面.html"), service: new HtmlPreviewService() };
+  return { root, project, path: join(project, "design", "页面.html"), service: new HtmlPreviewService("local") };
 }
 
 describe("隔离 HTML 预览", () => {
@@ -53,9 +53,9 @@ describe("隔离 HTML 预览", () => {
     expect((await data.service.respond(new Request(lease.url, { method: "POST" }))).status).toBe(405);
   });
 
-  it("超过源码预览阈值的 HTML 仍能完整加载为页面", async () => {
+  it("超过通用文本上限的本地 HTML 仍能完整加载为页面", async () => {
     const data = await fixture();
-    const html = `<!doctype html><button>大文件交互</button><!--${"x".repeat(300 * 1024)}--><script>document.body.dataset.ready = 'true';</script>`;
+    const html = `<!doctype html><button>大文件交互</button><!--${"x".repeat(5 * 1024 * 1024)}--><script>document.body.dataset.ready = 'true';</script>`;
     await writeFile(data.path, html);
     const lease = await data.service.create(data.path, data.project);
     const page = await data.service.respond(new Request(lease.url));
@@ -72,14 +72,44 @@ describe("隔离 HTML 预览", () => {
     data.service.release(lease.id);
     expect((await data.service.respond(new Request(lease.url))).status).toBe(404);
     await expect(data.service.create(join(data.project, "app.js"), data.project)).rejects.toThrow();
-    await writeFile(data.path, "x".repeat(2 * 1024 * 1024 + 1));
-    await expect(data.service.create(data.path, data.project)).rejects.toThrow();
+    await truncate(data.path, 100 * 1024 * 1024 + 1);
+    await expect(data.service.create(data.path, data.project)).rejects.toThrow(/104857601 字节.*100 MiB/);
+  });
+
+  it("本地单个依赖允许 50 MiB，支持分块读取、取消和超限拒绝", async () => {
+    const data = await fixture();
+    const asset = join(data.project, "app.js");
+    const limit = 50 * 1024 * 1024;
+    await truncate(asset, limit);
+    const lease = await data.service.create(data.path, data.project);
+    const url = new URL("../app.js", lease.url);
+    const response = await data.service.respond(new Request(url));
+    expect(response.status).toBe(200);
+    const reader = response.body!.getReader();
+    const first = await reader.read();
+    expect(first.value!.length).toBeGreaterThan(0);
+    expect(first.value!.length).toBeLessThan(limit);
+    await reader.cancel();
+    await truncate(asset, limit + 1);
+    expect((await data.service.respond(new Request(url, { method: "HEAD" }))).status).toBe(413);
+  });
+
+  it("跨块中文可读，尾部 UTF-8 残缺、二进制和文件缺失分别提示", async () => {
+    const data = await fixture();
+    await writeFile(data.path, " ".repeat(65535) + "核对");
+    const lease = await data.service.create(data.path, data.project);
+    data.service.release(lease.id);
+    await writeFile(data.path, Buffer.from([0xe4, 0xb8]));
+    await expect(data.service.create(data.path)).rejects.toThrow(/UTF-8/);
+    await writeFile(data.path, "a\0b");
+    await expect(data.service.create(data.path)).rejects.toThrow(/二进制/);
+    await expect(data.service.create(join(data.project, "missing.html"))).rejects.toThrow(/不存在/);
   });
 
   it("创建预览后文件增长超过上限时，读取明确返回 413", async () => {
     const data = await fixture();
     const lease = await data.service.create(data.path, data.project);
-    await writeFile(data.path, "x".repeat(2 * 1024 * 1024 + 1));
+    await truncate(data.path, 100 * 1024 * 1024 + 1);
     const page = await data.service.respond(new Request(lease.url));
     expect(page.status).toBe(413);
   });

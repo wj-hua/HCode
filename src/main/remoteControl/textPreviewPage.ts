@@ -2,12 +2,12 @@
 import { isUtf8 } from "node:buffer";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
+import { CONTROL_CHARACTERS } from "../readTextFile.js";
 import type { RemoteTextPage } from "../../shared/remoteControl.js";
 
 const PAGE_BYTES = 64 * 1024;
 const UTF8_CONTINUATION_MASK = 0xc0;
 const UTF8_CONTINUATION = 0x80;
-const CONTROL_CHARACTERS = /[\u0000-\u0008\u000b\u000e-\u001a\u001c-\u001f]/;
 
 export async function readTextPage(path: string, offset: unknown, version: unknown): Promise<RemoteTextPage> {
   if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) throw new Error("无效的文本位置");

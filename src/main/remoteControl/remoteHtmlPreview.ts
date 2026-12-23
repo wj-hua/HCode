@@ -15,7 +15,7 @@ const MAX_LEASES = 64;
 type Lease = { assets: Set<string>; session: string; project: string; expires: number; root: string; entry: string; resource: string; linked: boolean };
 
 export class RemoteHtmlPreview {
-  private readonly pages = new HtmlPreviewService();
+  private readonly pages = new HtmlPreviewService("remote");
   private readonly leases = new Map<string, Lease>();
 
   constructor(private readonly projects: () => string[],

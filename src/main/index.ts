@@ -527,7 +527,7 @@ async function bootstrap() {
   handle("git:commitAndSwitch", (cwd, branch, message, preview) => withGitOperation(cwd, () => commitAndSwitch(cwd, buildAgentEnv(), branch, message, preview)));
   handle("git:createBranch", (cwd, name) => withGitOperation(cwd, () => createBranch(cwd, buildAgentEnv(), name)));
   handle("fs:readText", readTextFile);
-  const htmlPreview = new HtmlPreviewService();
+  const htmlPreview = new HtmlPreviewService("local");
   handle("fs:createHtmlPreview", (path, workspacePath) => htmlPreview.create(path, workspacePath));
   handle("fs:releaseHtmlPreview", id => htmlPreview.release(id));
   const pdfPreview = new PdfPreviewService();

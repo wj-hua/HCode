@@ -2,6 +2,7 @@
 import { useEffect, useState, useRef } from "react";
 import type { HtmlPreviewLease } from "@hcode/shared/htmlPreview";
 import { deliverPreview, previewBundle } from "../remote/sessionPreview";
+import { errorMessage } from "../store/appStore";
 import { hcode, remoteBridge } from "../bridge";
 
 export function HtmlPreviewContent({ path, workspacePath, revision, title, proof, suffix = "" }: {
@@ -34,7 +35,7 @@ export function HtmlPreviewContent({ path, workspacePath, revision, title, proof
         const bundle = remoteBridge?.resources ? await previewBundle(remoteBridge.resources, result, controller.signal) : undefined;
         if (active) setPreview({ url: result.url, bundle });
       } catch (reason) {
-        if (active) setError(reason instanceof Error ? reason.message : String(reason));
+        if (active) setError(errorMessage(reason));
       }
     };
     void load();
