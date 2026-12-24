@@ -25,6 +25,7 @@ import { ExtensionsSection } from "./ExtensionsSection";
 import { MemorySection } from './MemorySection';
 import { useZCodeIntl } from '@/i18n/IntlProvider.js';
 import { useRemoteStatus } from "../remote/useRemoteStatus";
+import { DIRECT_STUN, parseStun } from "@hcode/shared/directTransfer";
 import {
   Palette,
   Bot,
@@ -1089,6 +1090,39 @@ function CommitInput({ value, onCommit, placeholder, className }: { value: strin
   );
 }
 
+/** 直连用的 STUN 服务。留空恢复默认；格式不对时保留输入并提示，不写入设置。 */
+function StunRow({ value, onCommit }: { value: string; onCommit: (value: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const parsed = draft.trim() ? parseStun(draft) : "";
+  const commit = () => {
+    if (parsed === undefined) return;
+    setDraft(parsed);
+    if (parsed !== value) onCommit(parsed);
+  };
+  return (
+    <SettingRow
+      label="STUN 地址"
+      hint={parsed === undefined
+        ? "请填写域名或 IP，可加端口，例如 stun.example.com:3478"
+        : "用于设备直连，留空使用默认服务。代理开启 fake-ip 时请填 IP；网页重新连接后生效"}
+    >
+      <input
+        value={draft}
+        spellCheck={false}
+        autoCapitalize="off"
+        aria-label="STUN 地址"
+        aria-invalid={parsed === undefined}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => { if (event.key === "Enter") commit(); }}
+        placeholder={DIRECT_STUN.replace("stun:", "")}
+        className={cn(REMOTE_INPUT_CLASS, "w-56", parsed === undefined && "border-destructive")}
+      />
+    </SettingRow>
+  );
+}
+
 /** 访问口令与订阅令牌共用：默认隐藏，显示或复制时才从主进程读取；重新生成后立即替换显示值。 */
 function RemoteTokenRow({ label, readChannel, regenerateChannel }: {
   label: string;
@@ -1236,6 +1270,10 @@ function RemoteTab() {
               onCommit={(cloudGatewayUrl) => void updateSettings({ remoteControl: { cloudGatewayUrl } })}
             />
           </SettingRow>
+          <StunRow
+            value={settings.directStun ?? ""}
+            onCommit={(directStun) => void updateSettings({ remoteControl: { directStun } })}
+          />
 
           {cloud?.bound ? (
             <>

@@ -500,7 +500,7 @@ export class RemoteControlService {
           dispatch: (channel, args, session) => this.dispatch(channel, args, session),
           resource: (command, session) => this.readSessionAsset(command, session),
         }, valid);
-        const result = await this.resources.request(owner, body, this.deps.directBinary);
+        const result = await this.resources.request(owner, body, this.deps.directBinary, capability.stun);
         return sendJson(res, 200, { ok: true, result });
       }
       this.directFiles ??= new DirectFiles(this.deps.policy, valid);
@@ -515,7 +515,7 @@ export class RemoteControlService {
         res.end(block);
         return;
       }
-      const result = await this.directFiles.request(owner, body, this.deps.directBinary);
+      const result = await this.directFiles.request(owner, body, this.deps.directBinary, capability.stun);
       sendJson(res, 200, { ok: true, result });
     } catch (error) {
       const message = error instanceof Error && !("code" in error) ? error.message : "无法访问文件，请检查存储和权限";

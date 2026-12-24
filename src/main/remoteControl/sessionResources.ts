@@ -78,12 +78,12 @@ export class SessionResources {
   constructor(private readonly readers: Readers, private readonly valid: (owner: Owner) => boolean) {}
 
   /** 仅网关校验过的当前登录能发起协商、续租。 */
-  async request(owner: Owner, body: Command, binary: string) {
+  async request(owner: Owner, body: Command, binary: string, stun?: string) {
     if (!this.valid(owner)) throw new Error("云登录已过期");
     if (body.action === "resources") {
       if (typeof body.offer !== "string") throw new Error("缺少协商参数");
       if (this.links.size >= 6) return { unavailable: true };
-      const peer = openPeer(binary, body.offer);
+      const peer = openPeer(binary, body.offer, stun);
       const id = randomUUID();
       const link = { ...owner, peer, expires: Date.now() + LEASE_MS };
       this.links.set(id, link);

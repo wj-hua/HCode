@@ -92,7 +92,7 @@ export class DirectQueue {
   private readonly jobs = new Map<string, TransferJob>();
   private readonly listeners = new Set<() => void>();
   private items: DirectItem[] = [];
-  constructor(private readonly request: DirectRequest, private readonly exchange?: ExchangeBlock) {}
+  constructor(private readonly request: DirectRequest, private readonly exchange?: ExchangeBlock, private readonly stun?: string) {}
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -227,7 +227,7 @@ export class DirectQueue {
     }
     const meter = this.meter(job, signal);
     const path = await transferWithFallback({
-      request: this.request, signal, permit, offset: job.item.transferred, upload: job.upload, ...meter,
+      request: this.request, stun: this.stun, signal, permit, offset: job.item.transferred, upload: job.upload, ...meter,
       exchange: this.exchange, confirmed: job.confirmed === true, preferRelay,
       write: job.output?.write.bind(job.output),
     });
