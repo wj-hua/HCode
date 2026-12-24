@@ -41,7 +41,7 @@ func writeFrame(data []byte) error {
 	return err
 }
 
-// 只启用指定物理接口的 UDP，既不提供 TURN，也不接受中继候选。
+// 只启用物理接口地址上的 UDP，既不提供 TURN，也不接受中继候选。
 func newPeer(stun string) (*webrtc.PeerConnection, error) {
 	physical, err := newPhysicalNet()
 	if err != nil {
@@ -49,8 +49,8 @@ func newPeer(stun string) (*webrtc.PeerConnection, error) {
 	}
 	var settings webrtc.SettingEngine
 	settings.SetNet(physical)
-	settings.SetInterfaceFilter(func(name string) bool { return physical.device.Name == name })
-	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+	settings.SetIPFilter(physical.allows)
+	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
 	settings.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	settings.SetSTUNGatherTimeout(time.Second)
 	config := webrtc.Configuration{}
