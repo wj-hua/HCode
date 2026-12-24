@@ -15,7 +15,22 @@ export type ExchangeBlock = (
 const FRAME = 16 * 1024;
 export const DIRECT_LIMIT = 8 * 1024 ** 3;
 export const DIRECT_STUN = "stun:stun.cloudflare.com:3478";
-export type DirectCapability = { nodeId: string; nodeName: string; relay?: true; resources?: true };
+const STUN_PORT = 3478;
+
+/** 校验用户填写的 STUN 地址并补全协议与端口。只接受无凭据的 stun，不接受 TURN，避免绕过中继确认规则。 */
+export function parseStun(raw: string): string | undefined {
+  const match = /^(?:stun:)?(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::(\d{1,5}))?$/i.exec(raw.trim());
+  const port = Number(match?.[2] ?? STUN_PORT);
+  return match && port > 0 && port <= 65535 ? `stun:${match[1]}:${port}` : undefined;
+}
+
+/** 留空用默认服务。手工改坏的配置返回空串，即不使用 STUN，不能擅自改连用户没有选择的服务。 */
+export function resolveStun(setting = ""): string {
+  return setting.trim() ? parseStun(setting) ?? "" : DIRECT_STUN;
+}
+
+/** stun 由主机下发，保证两端使用同一服务。旧主机不返回该字段时网页沿用默认值。 */
+export type DirectCapability = { nodeId: string; nodeName: string; relay?: true; resources?: true; stun?: string };
 export type Permit = { id: string; size: number; name: string; relay?: true };
 export type DirectPipe = {
   send(data: Uint8Array): void;

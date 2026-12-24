@@ -1,6 +1,6 @@
 // 同一组分块协议在浏览器与主机共用，模拟可靠有序消息边界，保留完整读写及校验流程。
 import { expect, it } from "vitest";
-import { DirectInbox, DIRECT_BLOCK, checkOffset, receiveBlocks, sendBlocks } from "../../../shared/directTransfer.js";
+import { DirectInbox, DIRECT_BLOCK, DIRECT_STUN, checkOffset, parseStun, receiveBlocks, resolveStun, sendBlocks } from "../../../shared/directTransfer.js";
 import { checkOffer } from "../directPeer.js";
 
 it("拒绝媒体、中继及非块边界续传", () => {
@@ -11,6 +11,23 @@ it("拒绝媒体、中继及非块边界续传", () => {
   expect(() => checkOffset(2, 1000)).toThrow();
   expect(() => checkOffset(-1, 1000)).toThrow();
   checkOffset(2 ** 31, 2 ** 31 + 1);
+});
+
+it("自定义 STUN 补全协议和端口，拒绝 TURN、凭据及无效端口", () => {
+  expect(parseStun(" stun.example.com ")).toBe("stun:stun.example.com:3478");
+  expect(parseStun("stun:203.0.113.8:19302")).toBe("stun:203.0.113.8:19302");
+  expect(parseStun("[2001:db8::1]:3478")).toBe("stun:[2001:db8::1]:3478");
+  for (const invalid of ["turn:example.com", "stuns:example.com", "https://example.com", "user@example.com",
+    "example.com:0", "example.com:65536", "example.com?transport=tcp", "2001:db8::1", ""]) {
+    expect(parseStun(invalid)).toBeUndefined();
+  }
+});
+
+it("留空用默认 STUN，损坏的配置不会改连默认服务", () => {
+  expect(resolveStun()).toBe(DIRECT_STUN);
+  expect(resolveStun(" ")).toBe(DIRECT_STUN);
+  expect(resolveStun("example.com:3479")).toBe("stun:example.com:3479");
+  expect(resolveStun("turn:example.com")).toBe("");
 });
 
 it("从确认块续传并校验不满帧的尾块", async () => {

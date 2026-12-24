@@ -81,7 +81,7 @@ function useQueue(key: string, project?: string) {
     }
     queue = registry.get(key);
     if (!queue) {
-      queue = new DirectQueue(remoteBridge.directRequest, remoteBridge.exchangeBlock);
+      queue = new DirectQueue(remoteBridge.directRequest, remoteBridge.exchangeBlock, capability.stun);
       registry.set(key, queue);
     }
   }

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { DirectFiles, directCapability } from "../directFiles.js";
 import { CloudRelayTunnel } from "../cloudTunnel.js";
 import { DEFAULT_SETTINGS } from "../../../shared/types.js";
+import { DIRECT_STUN } from "../../../shared/directTransfer.js";
 
 let root: string;
 let project: string;
@@ -31,7 +32,9 @@ it("旧配置、SSH、未绑定和伪造前缀均不能启用直传", () => {
   expect(directCapability({ ...config, mode: "ssh" }, true, process.execPath)).toBeUndefined();
   expect(directCapability({ ...config, mode: "cloud" }, false, process.execPath)).toBeUndefined();
   expect(directCapability({ ...config, mode: "cloud", cloudNodeId: "" }, true, process.execPath)).toBeUndefined();
-  expect(directCapability({ ...config, mode: "cloud" }, true, process.execPath)?.nodeId).toBe("mac");
+  const cloud = { ...config, mode: "cloud" as const };
+  expect(directCapability(cloud, true, process.execPath)).toMatchObject({ nodeId: "mac", stun: DIRECT_STUN });
+  expect(directCapability({ ...cloud, directStun: "203.0.113.8" }, true, process.execPath)?.stun).toBe("stun:203.0.113.8:3478");
 });
 
 it("单文件许可拒绝跨项目、符号链接外逃、跨会话及跨节点", async () => {

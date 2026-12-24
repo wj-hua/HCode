@@ -517,6 +517,8 @@ export interface RemoteControlSettings {
   notificationFeed: boolean;
   /** GTools 云中继网关地址（仅 cloud 模式）。 */
   cloudGatewayUrl?: string;
+  /** 直连查询公网地址用的 STUN 服务，空串为默认服务（仅 cloud 模式）。 */
+  directStun?: string;
   /** 已绑定的云中继节点 ID（仅 cloud 模式）。 */
   cloudNodeId?: string;
   /** 已绑定的云中继节点名称（仅 cloud 模式）。 */
@@ -566,6 +568,7 @@ export const DEFAULT_SETTINGS: Settings = {
     localPort: 0,
     notificationFeed: false,
     cloudGatewayUrl: "https://hcode.codelink.ltd",
+    directStun: "",
     cloudNodeId: "",
     cloudNodeName: "",
     cloudNotifications: true,

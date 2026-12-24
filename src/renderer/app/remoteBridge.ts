@@ -765,7 +765,7 @@ export function createRemoteBridge(): HCodeBridge & {
         if (login.aborted) return;
         capability = value;
         if (value?.resources === true && globalThis.isSecureContext) {
-          resources = new ResourceClient(directRequest, controller.signal);
+          resources = new ResourceClient(directRequest, controller.signal, value.stun);
           resources.warm();
         }
       });

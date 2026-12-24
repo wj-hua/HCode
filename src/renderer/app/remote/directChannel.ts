@@ -5,6 +5,7 @@ import { control, DirectDisconnected, DirectInbox, DIRECT_STUN, receiveBlocks, s
 export type DirectRequest = (body: object, signal?: AbortSignal) => Promise<unknown>;
 export type TransferOptions = {
   request: DirectRequest; permit: Permit; signal: AbortSignal; offset: number;
+  stun?: string;
   upload?: File;
   write?: (offset: number, data: Uint8Array<ArrayBuffer>) => Promise<void>;
   progress: (offset: number) => void;
@@ -95,10 +96,10 @@ async function negotiate(request: DirectRequest, body: object, peer: RTCPeerConn
 }
 
 /** 3 秒仅限制前台建连。拒绝授权、协议错误和写盘失败不属于可回退的断线。 */
-export async function openPipe(request: DirectRequest, parent: AbortSignal, body: object, background = false) {
+export async function openPipe(request: DirectRequest, parent: AbortSignal, body: object, stun = DIRECT_STUN, background = false) {
   parent.throwIfAborted();
   if (typeof RTCPeerConnection === "undefined") throw new DirectDisconnected("当前浏览器不支持直连");
-  const peer = new RTCPeerConnection({ iceServers: DIRECT_STUN ? [{ urls: DIRECT_STUN }] : [] });
+  const peer = new RTCPeerConnection({ iceServers: stun ? [{ urls: stun }] : [] });
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, parent]);
   const pipe = wirePeer(peer, signal);
@@ -129,7 +130,7 @@ export async function openDirect(options: TransferOptions, relayId?: string): Pr
   const id = permit.id;
   const { pipe, close, signal, first } = await openPipe(request, options.signal, {
     action: "connect", id, offset, ...(relayId ? { probe: true, relayId } : {}),
-  }, !!relayId);
+  }, options.stun, !!relayId);
   if (first.id !== id || !!relayId !== (first.standby === true)) {
     close();
     throw new Error("直连会话不匹配");

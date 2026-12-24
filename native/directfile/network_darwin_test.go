@@ -1,35 +1,66 @@
-// 本地验证套接字的实际物理接口，不连接公网或依赖 STUN。
+// 本地验证套接字的实际物理接口与地址筛选，不连接公网或依赖 STUN。
 package main
 
 import (
-	"golang.org/x/sys/unix"
 	"net"
+	"net/netip"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
+// 每个候选地址都要绑定到自己所属的接口。没有公网 IPv6 的机器只覆盖 IPv4。
 func TestBoundInterface(t *testing.T) {
 	physical, err := newPhysicalNet()
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := physical.ListenUDP("udp4", &net.UDPAddr{})
+	for address, expected := range physical.interfaces {
+		conn, err := physical.ListenUDP("udp", &net.UDPAddr{IP: address.AsSlice()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := conn.(*net.UDPConn).SyscallConn()
+		if err != nil {
+			t.Fatal(err)
+		}
+		level, option := unix.IPPROTO_IP, unix.IP_BOUND_IF
+		if address.Is6() {
+			level, option = unix.IPPROTO_IPV6, unix.IPV6_BOUND_IF
+		}
+		var actual int
+		var readErr error
+		err = raw.Control(func(fd uintptr) {
+			actual, readErr = unix.GetsockoptInt(int(fd), level, option)
+		})
+		conn.Close()
+		if err != nil || readErr != nil || actual != expected {
+			t.Fatalf("UDP 未绑定到所属物理接口: %v %v", err, readErr)
+		}
+	}
+}
+
+func TestRejectsOtherAddresses(t *testing.T) {
+	physical, err := newPhysicalNet()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	raw, err := conn.(*net.UDPConn).SyscallConn()
-	if err != nil {
-		t.Fatal(err)
+	for _, addr := range []*net.UDPAddr{nil, {}, {IP: net.IPv4zero}, {IP: net.IPv6unspecified}, {IP: net.IPv6loopback}} {
+		if conn, err := physical.ListenUDP("udp", addr); err == nil {
+			conn.Close()
+			t.Fatalf("不应监听非物理接口地址: %v", addr)
+		}
 	}
-	var actual int
-	var readErr error
-	err = raw.Control(func(fd uintptr) {
-		actual, readErr = unix.GetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_BOUND_IF)
-	})
-	if err != nil || readErr != nil || actual != physical.device.Index {
-		t.Fatalf("UDP 未绑定到所选物理接口: %v %v", err, readErr)
+}
+
+func TestUsableAddress(t *testing.T) {
+	cases := map[string]bool{
+		"192.168.1.2": true, "169.254.1.2": false, "127.0.0.1": false,
+		"2001:db8::1": true, "fe80::1": false, "fd00::1": false, "::1": false,
 	}
-	if _, err = physical.ListenUDP("udp6", nil); err == nil {
-		t.Fatal("不应启用未验证的 IPv6 出口")
+	for address, expected := range cases {
+		if usable(netip.MustParseAddr(address)) != expected {
+			t.Errorf("%s 的可用性应为 %v", address, expected)
+		}
 	}
 }

@@ -43,7 +43,7 @@ export class ResourceClient {
   private readonly listeners = new Set<() => void>();
   private state: DirectLinkState;
 
-  constructor(private readonly request: DirectRequest, private readonly signal: AbortSignal) {
+  constructor(private readonly request: DirectRequest, private readonly signal: AbortSignal, private readonly stun?: string) {
     this.state = typeof RTCPeerConnection === "undefined"
       ? { phase: "unsupported", detail: "当前浏览器不支持设备直连" }
       : { phase: "idle" };
@@ -80,7 +80,7 @@ export class ResourceClient {
       throw new DirectDisconnected("当前浏览器不支持直连");
     }
     this.setState({ phase: "connecting" });
-    const link = await openPipe(this.request, this.signal, { action: "resources" });
+    const link = await openPipe(this.request, this.signal, { action: "resources" }, this.stun);
     link.signal.throwIfAborted();
     this.link = link;
     this.setState({ phase: "connected" });

@@ -1,7 +1,7 @@
 // 云节点直传协调器。许可只对当前节点和 HCode 登录有效，生命周期独立于普通附件与 SSH。
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { AUTO_RELAY_LIMIT, type RelayBlock, checkOffset, control, DirectDisconnected, sendControl, type DirectCapability } from "../../shared/directTransfer.js";
+import { AUTO_RELAY_LIMIT, type RelayBlock, checkOffset, control, DirectDisconnected, resolveStun, sendControl, type DirectCapability } from "../../shared/directTransfer.js";
 import type { RemoteControlSettings } from "../../shared/types.js";
 import type { RemotePolicyContext } from "./policy.js";
 import { openPeer } from "./directPeer.js";
@@ -18,7 +18,8 @@ const LEASE = 65_000;
 
 export function directCapability(config: RemoteControlSettings, trusted: boolean, binary?: string): DirectCapability | undefined {
   if (config.mode !== "cloud" || !config.enabled || !config.cloudNodeId || !trusted || !binary || !existsSync(binary)) return;
-  return { nodeId: config.cloudNodeId, nodeName: config.cloudNodeName || "Mac", relay: true, resources: true };
+  return { nodeId: config.cloudNodeId, nodeName: config.cloudNodeName || "Mac", relay: true, resources: true,
+    stun: resolveStun(config.directStun) };
 }
 
 export class DirectFiles {
@@ -30,7 +31,7 @@ export class DirectFiles {
   constructor(private readonly policy: RemotePolicyContext, private readonly valid: (owner: Owner) => boolean) {}
 
   /** 只有当前云登录可签发、续租、重连或回收该许可。请求体不接受文件正文。 */
-  async request(owner: Owner, body: Record<string, unknown>, binary: string): Promise<Record<string, unknown>> {
+  async request(owner: Owner, body: Record<string, unknown>, binary: string, stun?: string): Promise<Record<string, unknown>> {
     if (this.closed || !this.valid(owner)) throw new Error("云登录已失效");
     if (body.action === "prepare") return this.prepare(owner, body);
     const entry = this.ticket(owner, body.id);
@@ -50,7 +51,7 @@ export class DirectFiles {
     const offset = this.offset(entry.target, body.offset);
     await this.switchChannel(entry, probe);
     if ([...this.entries.values()].filter(item => item.peer).length >= 4) return { unavailable: true };
-    return this.connect(entry, binary, body.offer, offset, probe);
+    return this.connect(entry, openPeer(binary, body.offer, stun), offset, probe);
   }
 
   private ticket(owner: Owner, id: unknown) {
@@ -108,8 +109,7 @@ export class DirectFiles {
     } finally { entry.writing = undefined; }
   }
 
-  private async connect(entry: Ticket, binary: string, offer: string, offset: number, probe: boolean) {
-    const peer = openPeer(binary, offer);
+  private async connect(entry: Ticket, peer: Peer, offset: number, probe: boolean) {
     entry.peer = peer;
     entry.lease = Date.now() + LEASE;
     const answer = Promise.withResolvers<string>();
