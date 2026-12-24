@@ -1,9 +1,10 @@
 // GTools 云中继 WSS 反向隧道与配对状态机。
 // 使用 Node 24 / Electron 内置 WebSocket 与 http.request，不引入额外依赖，不改动原有 SSH 隧道。
 import { randomUUID } from "node:crypto";
-import { request as httpRequest, type ClientRequest } from "node:http";
+import { request as httpRequest, type ClientRequest, type IncomingMessage } from "node:http";
 import { hostname, networkInterfaces } from "node:os";
 import type { CloudPairingState, NotificationFeedEvent, TunnelStatus } from "../../shared/remoteControl.js";
+import { relayRequestOptions } from "./cloudRelayRequest.js";
 
 export interface CloudTunnelConfig {
   gatewayUrl: string;
@@ -312,63 +313,48 @@ export class CloudRelayTunnel {
     if (payload.length > 0) req.write(payload);
   }
 
+  /** 创建成功后才登记请求。Node 在构造时同步校验路径、方法和头部，此时还没有 error 监听器。 */
   private startLocalRequest(streamId: number, message: Record<string, unknown>): void {
     const config = this.config;
     if (!config) return;
-    const method = typeof message.method === "string" ? message.method : "GET";
-    const path = typeof message.path === "string" && message.path.startsWith("/") ? message.path : "/";
-    const headers: Record<string, string | string[]> = {};
-    if (Array.isArray(message.headers)) {
-      for (const pair of message.headers) {
-        if (!Array.isArray(pair) || pair.length !== 2) continue;
-        const name = String(pair[0]).toLowerCase();
-        const value = String(pair[1]);
-        const existing = headers[name];
-        if (existing === undefined) headers[name] = value;
-        else if (Array.isArray(existing)) existing.push(value);
-        else headers[name] = [existing, value];
-      }
+    let request: ClientRequest;
+    try {
+      const options = relayRequestOptions(message, config.localPort, this.ready ? this.proof : undefined);
+      request = httpRequest(options, (response) => this.forwardLocalResponse(streamId, response));
+    } catch (error) {
+      // 异常原文可能包含请求中的私有信息，只回传错误类别，不影响同一连接上的其他流。
+      const failure = error as NodeJS.ErrnoException;
+      const reason = failure.code ?? failure.name;
+      this.sendJson({ t: "res_error", id: streamId, message: `无法创建本地请求（${reason}）` });
+      return;
     }
 
-    delete headers["x-hcode-cloud-proof"];
-    if (this.ready && this.proof) headers["x-hcode-cloud-proof"] = this.proof;
-    const req = httpRequest(
-      {
-        host: "127.0.0.1",
-        port: config.localPort,
-        method,
-        path,
-        headers,
-      },
-      (res) => {
-        const resHeaders: [string, string][] = [];
-        for (let idx = 0; idx < res.rawHeaders.length; idx += 2) {
-          const key = res.rawHeaders[idx];
-          const val = res.rawHeaders[idx + 1];
-          if (key !== undefined && val !== undefined) resHeaders.push([key, val]);
-        }
-        this.sendJson({ t: "res_start", id: streamId, status: res.statusCode ?? 502, headers: resHeaders });
-        res.on("data", (chunk: Buffer) => {
-          this.sendBinary(streamId, chunk);
-        });
-        res.on("end", () => {
-          this.activeRequests.delete(streamId);
-          this.sendJson({ t: "res_end", id: streamId });
-        });
-        res.on("error", (error) => {
-          this.activeRequests.delete(streamId);
-          this.sendJson({ t: "res_error", id: streamId, message: error.message });
-        });
-      },
-    );
-
-    req.on("error", (error) => {
+    request.on("error", (error) => {
       if (this.activeRequests.delete(streamId)) {
         this.sendJson({ t: "res_error", id: streamId, message: error.message });
       }
     });
+    this.activeRequests.set(streamId, request);
+  }
 
-    this.activeRequests.set(streamId, req);
+  /** 按网关协议回传原始响应头和二进制数据，响应结束或失败后释放该流。 */
+  private forwardLocalResponse(streamId: number, response: IncomingMessage): void {
+    const headers: [string, string][] = [];
+    for (let index = 0; index < response.rawHeaders.length; index += 2) {
+      const name = response.rawHeaders[index];
+      const value = response.rawHeaders[index + 1];
+      if (name !== undefined && value !== undefined) headers.push([name, value]);
+    }
+    this.sendJson({ t: "res_start", id: streamId, status: response.statusCode ?? 502, headers });
+    response.on("data", (chunk: Buffer) => this.sendBinary(streamId, chunk));
+    response.on("end", () => {
+      this.activeRequests.delete(streamId);
+      this.sendJson({ t: "res_end", id: streamId });
+    });
+    response.on("error", (error) => {
+      this.activeRequests.delete(streamId);
+      this.sendJson({ t: "res_error", id: streamId, message: error.message });
+    });
   }
 
   private startHeartbeat(): void {
