@@ -20,6 +20,9 @@ var physicalName = regexp.MustCompile(`^en[0-9]+$`)
 // IPv6 只取全球单播段，排除链路本地和隧道常用的 ULA 地址。
 var globalIPv6 = netip.MustParsePrefix("2000::/3")
 
+// 代理常用的基准测试地址段。仅检查域名解析结果，不改写用户指定的 IP。
+var proxyRange = netip.MustParsePrefix("198.18.0.0/15")
+
 type physicalNet struct {
 	transport.Net
 	// 本机可用地址到所属接口序号的映射，也是 ICE 收集候选的白名单。
@@ -84,7 +87,19 @@ func (physical *physicalNet) ResolveUDPAddr(network, address string) (*net.UDPAd
 	if network == "udp6" {
 		return nil, errors.New("STUN is IPv4 only")
 	}
-	return physical.Net.ResolveUDPAddr(network, address)
+	server, err := physical.Net.ResolveUDPAddr(network, address)
+	if err != nil {
+		return nil, err
+	}
+	// 绑定物理口的套接字无法交给 TUN 还原 fake-ip。只跳过这次映射，保留全部本机候选。
+	ip, ok := netip.AddrFromSlice(server.IP)
+	if ok && proxyRange.Contains(ip.Unmap()) {
+		host, _, splitErr := net.SplitHostPort(address)
+		if splitErr == nil && net.ParseIP(host) == nil {
+			return nil, errors.New("STUN hostname resolved to a proxy address")
+		}
+	}
+	return server, nil
 }
 
 // ICE 的 host 和 srflx 收集都经 ListenUDP，必须先绑定接口再发送首包，否则会走系统路由进入代理隧道。

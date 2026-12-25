@@ -1,6 +1,6 @@
 // 页面内的直传任务按云登录和草稿身份隔离。原 File 保持只读，下载写入浏览器私有文件，避免整文件驻留内存。
-import { DIRECT_LIMIT, type ExchangeBlock, type Permit } from "../../../shared/directTransfer.js";
-import type { DirectRequest } from "./directChannel";
+import { DIRECT_LIMIT, type DirectFamily, type ExchangeBlock, type Permit } from "../../../shared/directTransfer.js";
+import type { DirectRequest, StunSource } from "./directChannel";
 import { RelayConfirmationRequired, transferWithFallback } from "./relayTransfer";
 import type { FileInput } from "@hcode/shared/types";
 
@@ -15,6 +15,7 @@ export interface DirectItem {
   /** 当前块已发出、正等待主机校验写盘回执。 */
   awaitingReceipt?: boolean;
   route?: "direct" | "relay";
+  family?: DirectFamily;
   bytesPerSecond?: number;
   phase: "confirmRelay" | "connecting" | "transferring" | "paused" | "verifying" | "failed" | "ready";
   error?: string;
@@ -92,7 +93,7 @@ export class DirectQueue {
   private readonly jobs = new Map<string, TransferJob>();
   private readonly listeners = new Set<() => void>();
   private items: DirectItem[] = [];
-  constructor(private readonly request: DirectRequest, private readonly exchange?: ExchangeBlock, private readonly stun?: string) {}
+  constructor(private readonly request: DirectRequest, private readonly exchange?: ExchangeBlock, private readonly stun?: StunSource) {}
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -139,6 +140,7 @@ export class DirectQueue {
     this.update(job, {
       phase: "connecting",
       route: preferRelay ? "relay" : undefined,
+      family: undefined,
       bytesPerSecond: undefined,
       displayTransferred: undefined,
       awaitingReceipt: false,
@@ -151,6 +153,7 @@ export class DirectQueue {
         this.update(job, {
           phase: "confirmRelay",
           route: undefined,
+          family: undefined,
           bytesPerSecond: undefined,
           displayTransferred: undefined,
           awaitingReceipt: false,
@@ -178,11 +181,11 @@ export class DirectQueue {
     let since = performance.now();
     let initial = job.item.transferred;
     return {
-      route: (route: "direct" | "relay") => {
+      route: (route: "direct" | "relay", family?: DirectFamily) => {
         since = performance.now();
         initial = job.item.transferred;
         if (!signal.aborted) {
-          this.update(job, { route, bytesPerSecond: undefined, displayTransferred: undefined, awaitingReceipt: false });
+          this.update(job, { route, family, bytesPerSecond: undefined, displayTransferred: undefined, awaitingReceipt: false });
         }
       },
       inFlight: (sent: number, awaitingReceipt: boolean) => {

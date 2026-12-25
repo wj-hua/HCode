@@ -12,6 +12,7 @@ import { AUTO_RELAY_LIMIT, BLOCK_PATH, DIRECT_BLOCK, HASH_SIZE } from "../../sha
 import { REMOTE_MEDIA_PATH } from "../../shared/remoteControl.js";
 import type { CloudCredentialStore } from "./cloudCredentialStore.js";
 import { SessionResources } from "./sessionResources.js";
+import { DirectStunResolver } from "./directStun.js";
 import { DirectFiles, directCapability } from "./directFiles.js";
 import { CloudPairingManager, CloudRelayTunnel, normalizeGatewayOrigin } from "./cloudTunnel.js";
 import { RemoteMedia, RemoteMediaNotFound, REMOTE_IMAGE_HEADERS, type RemoteImage, type RemoteMediaSource } from "./remoteMedia.js";
@@ -98,6 +99,7 @@ export class RemoteControlService {
   private port = 0;
   private status: RemoteControlStatus = { state: "off", clients: 0, notificationSubscribers: 0, tunnel: { state: "off" } };
   private readonly tunnel: ReverseTunnel;
+  private readonly directStun = new DirectStunResolver();
   private directFiles?: DirectFiles;
   private resources?: SessionResources;
   private readonly cloudTunnel: CloudRelayTunnel;
@@ -494,13 +496,19 @@ export class RemoteControlService {
         this.deps.sessions.isValid(owner.sid);
     };
     try {
+      // 地址准备独立于聊天登录。客户端不得指定查询域名或覆盖主机自定义设置。
+      if (!Buffer.isBuffer(body) && body.action === "stun") {
+        const result = capability.stunLookup ? await this.directStun.resolve() : { stun: capability.stun };
+        return sendJson(res, 200, { ok: true, result });
+      }
+      const stun = capability.stunLookup ? this.directStun.current().stun : capability.stun;
       const owner = { nodeId: capability.nodeId, sid };
       if (!Buffer.isBuffer(body) && (body.action === "resources" || body.action === "renewResources")) {
         this.resources ??= new SessionResources({
           dispatch: (channel, args, session) => this.dispatch(channel, args, session),
           resource: (command, session) => this.readSessionAsset(command, session),
         }, valid);
-        const result = await this.resources.request(owner, body, this.deps.directBinary, capability.stun);
+        const result = await this.resources.request(owner, body, this.deps.directBinary, stun);
         return sendJson(res, 200, { ok: true, result });
       }
       this.directFiles ??= new DirectFiles(this.deps.policy, valid);
@@ -515,7 +523,7 @@ export class RemoteControlService {
         res.end(block);
         return;
       }
-      const result = await this.directFiles.request(owner, body, this.deps.directBinary, capability.stun);
+      const result = await this.directFiles.request(owner, body, this.deps.directBinary, stun);
       sendJson(res, 200, { ok: true, result });
     } catch (error) {
       const message = error instanceof Error && !("code" in error) ? error.message : "无法访问文件，请检查存储和权限";

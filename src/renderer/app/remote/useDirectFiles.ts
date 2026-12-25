@@ -28,8 +28,16 @@ export function resolveDirectLinkStatus(
   items: readonly DirectItem[],
   supportsDirect = typeof RTCPeerConnection !== "undefined",
 ): DirectLinkStatus {
-  if (items.some((item) => item.route === "direct" && (item.phase === "transferring" || item.phase === "verifying"))) {
-    return { phase: "connected", label: "直连传输中", detail: "正在通过设备直连通道传输文件" };
+  const active = items.filter(item => item.phase === "transferring" || item.phase === "verifying");
+  const direct = active.filter(item => item.route === "direct");
+  if (direct.length && active.some(item => item.route === "relay")) {
+    return { phase: "connected", label: "直连和云中继", detail: "各文件的传输方式见任务列表" };
+  }
+  if (direct.length) {
+    // 多条文件通道可以选中不同地址族，不用资源预连接或首个文件代表全部任务。
+    const family = direct[0]?.family;
+    const prefix = family && direct.every(item => item.family === family) ? family + " " : "";
+    return { phase: "connected", label: prefix + "直连传输中", detail: "正在通过设备直连通道传输文件" };
   }
   if (items.some((item) => item.phase === "confirmRelay")) {
     return { phase: "fallback", label: "直连暂不可用", detail: "大文件正等待确认是否改走云中继" };
@@ -49,7 +57,8 @@ export function resolveDirectLinkStatus(
   }
   switch (resourceState.phase) {
     case "connected":
-      return { phase: "connected", label: "直连已就绪", detail: "设备直连通道已连通，大文件与图片优先直传" };
+      return { phase: "connected", label: resourceState.family ? resourceState.family + " 直连已就绪" : "直连已就绪",
+        detail: resourceState.detail ?? "设备直连通道已连通，大文件与图片优先直传" };
     case "connecting":
       return { phase: "connecting", label: "正在建立直连…", detail: "正在与目标电脑协商设备直连" };
     case "fallback":
@@ -81,7 +90,7 @@ function useQueue(key: string, project?: string) {
     }
     queue = registry.get(key);
     if (!queue) {
-      queue = new DirectQueue(remoteBridge.directRequest, remoteBridge.exchangeBlock, capability.stun);
+      queue = new DirectQueue(remoteBridge.directRequest, remoteBridge.exchangeBlock, capability);
       registry.set(key, queue);
     }
   }

@@ -3,7 +3,7 @@
 import { ResourceClient, type VisionUploadProgress } from "./remote/sessionClient";
 import { RESOURCE_READS } from "@hcode/shared/sessionResources";
 import { EVENT_CHANNELS, type EventChannel, type HCodeBridge, type InvokeChannel, type InvokeMap } from "@hcode/shared/ipc";
-import { BLOCK_PATH, DIRECT_BLOCK, HASH_SIZE, type DirectCapability, type ExchangeBlock } from "@hcode/shared/directTransfer";
+import { BLOCK_PATH, DIRECT_BLOCK, HASH_SIZE, type DirectFamily, type DirectCapability, type ExchangeBlock } from "@hcode/shared/directTransfer";
 import type { RemoteOnlyInvokeMap, RemoteSessionSnapshot } from "@hcode/shared/remoteControl";
 import type { ChatStateEvent, PermissionRequestEvent, SessionRef, SessionLoadResult, Settings, SettingsPatch } from "@hcode/shared/types";
 
@@ -42,6 +42,7 @@ export interface StageAttachmentProgress {
 export interface RemoteSubmitProgress {
   phase: "connecting" | "uploading" | "processing";
   route: "direct" | "cloud";
+  family?: DirectFamily;
   loaded: number;
   total: number;
   bytesPerSecond?: number;
@@ -622,6 +623,7 @@ export function createRemoteBridge(): HCodeBridge & {
             onProgress({
               phase: progress.phase,
               route: "direct",
+              family: client.snapshot().family,
               loaded: progress.loaded,
               total: progress.total,
               bytesPerSecond,
@@ -633,6 +635,7 @@ export function createRemoteBridge(): HCodeBridge & {
             onProgress({
               phase: "processing",
               route: "direct",
+              family: client.snapshot().family,
               loaded: lastTotal,
               total: lastTotal,
               cancellable: false,
@@ -765,7 +768,7 @@ export function createRemoteBridge(): HCodeBridge & {
         if (login.aborted) return;
         capability = value;
         if (value?.resources === true && globalThis.isSecureContext) {
-          resources = new ResourceClient(directRequest, controller.signal, value.stun);
+          resources = new ResourceClient(directRequest, controller.signal, value);
           resources.warm();
         }
       });

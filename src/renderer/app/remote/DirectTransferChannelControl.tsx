@@ -124,12 +124,12 @@ export function DirectTransferChannelControl({
             </span>
             <span className={cn("inline-flex shrink-0 items-center gap-1.5 text-xs font-medium", statusBadgeClass(directStatus.phase))}>
               <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", statusDotClass(directStatus.phase))} />
-              <span>{directStatus.label}</span>
+              <span role="status">{directStatus.label}</span>
             </span>
           </div>
           <div className="flex items-start justify-between gap-2">
             <p className="min-w-0 text-xs leading-snug text-foreground-subtle">
-              {isDirect ? directStatus.detail : `当前已切换为普通云上传；${directStatus.detail}`}
+              {isDirect ? directStatus.detail : `已选普通云上传。${directStatus.detail}`}
             </p>
             {canProbe ? (
               <button

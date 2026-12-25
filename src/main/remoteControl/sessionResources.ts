@@ -4,7 +4,7 @@ import { AUTO_RELAY_LIMIT, control, sendControl, type DirectPipe } from "../../s
 import { readBytes, RESOURCE_LIMIT, RESOURCE_READS, sendBytes, type ResourceReply } from "../../shared/sessionResources.js";
 import type { ImageInput } from "../../shared/types.js";
 import { RemoteReferenceNotFound } from "./signedReference.js";
-import { openPeer } from "./directPeer.js";
+import { openPeer, readOpenFamily } from "./directPeer.js";
 
 type Owner = { sid: string; nodeId: string };
 type Link = Owner & { peer: ReturnType<typeof openPeer>; expires: number };
@@ -105,12 +105,12 @@ export class SessionResources {
   private async serve(id: string, link: Link, answer: (value: string) => void) {
     const { peer } = link;
     answer(new TextDecoder().decode(await peer.receive()));
-    if (new TextDecoder().decode(await peer.receive()) !== "open") throw new Error("连接未就绪");
+    const family = await readOpenFamily(peer);
     const authorize = () => {
       if (this.links.get(id) !== link || !this.valid(link) || link.expires <= Date.now()) throw new Error("云授权已失效");
     };
     authorize();
-    sendControl(peer, { id });
+    sendControl(peer, { id, family });
     while (this.links.has(id)) {
       const command = await control(peer, 90_000);
       authorize();

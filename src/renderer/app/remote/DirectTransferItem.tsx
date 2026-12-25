@@ -187,7 +187,7 @@ export function DirectTransferItem(props: DirectTransferCardProps) {
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             <span className={cn("font-medium tabular-nums", view.badgeClass)}>{view.label}</span>
-            {showRouteBadge ? <RouteBadge route={item.route} /> : null}
+            {showRouteBadge ? <RouteBadge route={item.route} family={item.family} /> : null}
             {rateText ? (
               <span className="whitespace-nowrap font-medium tabular-nums text-foreground-subtle">{rateText}</span>
             ) : null}

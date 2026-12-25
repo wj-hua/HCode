@@ -19,6 +19,8 @@ describe("resolveDirectLinkStatus", () => {
   });
 
   it("无进行中传输时映射资源通道实时状态与浏览器能力", () => {
+    const detail = "86 ms · 候选（本端/主机）IPv6 1/3，IPv4 0/1";
+    expect(resolveDirectLinkStatus({ phase: "connected", detail }, [], true).detail).toBe(detail);
     expect(resolveDirectLinkStatus({ phase: "connected" }, [], true))
       .toMatchObject({ phase: "connected", label: "直连已就绪" });
     expect(resolveDirectLinkStatus({ phase: "connecting" }, [], true))
@@ -30,4 +32,11 @@ describe("resolveDirectLinkStatus", () => {
     expect(resolveDirectLinkStatus({ phase: "idle" }, [], false))
       .toMatchObject({ phase: "unsupported", label: "不支持直连" });
   });
+});
+
+it("已选地址族只属于自身通道，文件传输和云中继不沿用资源地址族", () => {
+  const state = { phase: "connected", family: "IPv6" } as const;
+  expect(resolveDirectLinkStatus(state, [], true).label).toBe("IPv6 直连已就绪");
+  expect(resolveDirectLinkStatus(state, [item({ route: "direct", family: "IPv4" })], true).label).toBe("IPv4 直连传输中");
+  expect(resolveDirectLinkStatus(state, [item({ route: "relay" })], true).label).toBe("当前走云中继");
 });

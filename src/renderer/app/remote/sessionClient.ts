@@ -1,12 +1,13 @@
 // 云会话小资源复用有序通道。只重选读取和暂存的传输路径，消息提交始终由远程桥执行一次。
-import { AUTO_RELAY_LIMIT, control, DirectDisconnected, sendControl, type DirectPipe } from "../../../shared/directTransfer.js";
+import { AUTO_RELAY_LIMIT, control, DirectDisconnected, sendControl, type DirectFamily, type DirectPipe } from "../../../shared/directTransfer.js";
 import { readBytes, sendBytes, RESOURCE_LIMIT, type ResourceReply } from "../../../shared/sessionResources.js";
-import { openPipe, type DirectRequest } from "./directChannel";
+import { openPipe, type DirectRequest, type StunSource } from "./directChannel";
 
 type Link = Awaited<ReturnType<typeof openPipe>>;
 export type DirectLinkPhase = "idle" | "connecting" | "connected" | "fallback" | "unsupported";
 export interface DirectLinkState {
   phase: DirectLinkPhase;
+  family?: DirectFamily;
   detail?: string;
 }
 
@@ -43,7 +44,7 @@ export class ResourceClient {
   private readonly listeners = new Set<() => void>();
   private state: DirectLinkState;
 
-  constructor(private readonly request: DirectRequest, private readonly signal: AbortSignal, private readonly stun?: string) {
+  constructor(private readonly request: DirectRequest, private readonly signal: AbortSignal, private readonly stun?: StunSource) {
     this.state = typeof RTCPeerConnection === "undefined"
       ? { phase: "unsupported", detail: "当前浏览器不支持设备直连" }
       : { phase: "idle" };
@@ -58,7 +59,7 @@ export class ResourceClient {
   snapshot = (): DirectLinkState => this.state;
 
   private setState(next: DirectLinkState) {
-    if (this.state.phase === next.phase && this.state.detail === next.detail) return;
+    if (this.state.phase === next.phase && this.state.detail === next.detail && this.state.family === next.family) return;
     this.state = next;
     for (const listener of this.listeners) listener();
   }
@@ -83,7 +84,7 @@ export class ResourceClient {
     const link = await openPipe(this.request, this.signal, { action: "resources" }, this.stun);
     link.signal.throwIfAborted();
     this.link = link;
-    this.setState({ phase: "connected" });
+    this.setState({ phase: "connected", detail: link.detail, family: link.family });
     const renewal = setInterval(() => {
       void this.request({ action: "renewResources", id: link.id }, link.signal).catch(link.close);
     }, 25_000);

@@ -33,7 +33,9 @@ it("旧配置、SSH、未绑定和伪造前缀均不能启用直传", () => {
   expect(directCapability({ ...config, mode: "cloud" }, false, process.execPath)).toBeUndefined();
   expect(directCapability({ ...config, mode: "cloud", cloudNodeId: "" }, true, process.execPath)).toBeUndefined();
   const cloud = { ...config, mode: "cloud" as const };
-  expect(directCapability(cloud, true, process.execPath)).toMatchObject({ nodeId: "mac", stun: DIRECT_STUN });
+  expect(directCapability(cloud, true, process.execPath)).toMatchObject({ nodeId: "mac", stun: DIRECT_STUN, stunLookup: true });
+  expect(directCapability({ ...cloud, directStun: DIRECT_STUN }, true, process.execPath)?.stunLookup).toBeUndefined();
+  expect(directCapability({ ...cloud, directStun: "turn:invalid" }, true, process.execPath)?.stunLookup).toBeUndefined();
   expect(directCapability({ ...cloud, directStun: "203.0.113.8" }, true, process.execPath)?.stun).toBe("stun:203.0.113.8:3478");
 });
 
