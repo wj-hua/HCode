@@ -64,3 +64,32 @@ func TestUsableAddress(t *testing.T) {
 		}
 	}
 }
+
+// 模拟代理返回的地址，确保非代理网段和用户显式指定的本地服务仍可用。
+type stunResolver struct {
+	*physicalNet
+	ip net.IP
+}
+
+func (resolver stunResolver) ResolveUDPAddr(network, address string) (*net.UDPAddr, error) {
+	return &net.UDPAddr{IP: resolver.ip, Port: 3478}, nil
+}
+
+func TestSTUNProxyResolution(t *testing.T) {
+	for _, test := range []struct {
+		host, ip string
+		skip     bool
+	}{
+		{"stun.example.test", "198.18.1.122", true},
+		{"stun.example.test", "198.19.255.255", true},
+		{"stun.example.test", "198.20.0.1", false},
+		{"stun.example.test", "192.168.1.1", false},
+		{"198.18.0.10", "198.18.0.10", false},
+	} {
+		physical := &physicalNet{Net: stunResolver{ip: net.ParseIP(test.ip)}}
+		_, err := physical.ResolveUDPAddr("udp4", net.JoinHostPort(test.host, "3478"))
+		if (err != nil) != test.skip {
+			t.Errorf("host=%s ip=%s skip=%v err=%v", test.host, test.ip, test.skip, err)
+		}
+	}
+}

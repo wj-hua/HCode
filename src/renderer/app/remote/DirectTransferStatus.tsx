@@ -162,7 +162,7 @@ export function PhaseIcon({
 }
 
 /** 路径徽章：非颜色区分当前实际传输路径（设备直连 / GTools 云中继）。 */
-export function RouteBadge({ route }: { route?: DirectItem["route"] }) {
+export function RouteBadge({ route, family }: Pick<DirectItem, "route" | "family">) {
   if (!route) return null;
   if (route === "relay") {
     return (
@@ -175,7 +175,7 @@ export function RouteBadge({ route }: { route?: DirectItem["route"] }) {
   return (
     <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-surface px-1.5 py-0.5 text-[11px] font-medium text-brand">
       <ZapIcon aria-hidden className="size-3 shrink-0" />
-      <span>直连</span>
+      <span>{family ? family + " 直连" : "直连"}</span>
     </span>
   );
 }

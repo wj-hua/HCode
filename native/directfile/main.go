@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/netip"
 	"os"
 	"sync"
 	"time"
@@ -52,7 +53,8 @@ func newPeer(stun string) (*webrtc.PeerConnection, error) {
 	settings.SetIPFilter(physical.allows)
 	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
 	settings.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
-	settings.SetSTUNGatherTimeout(time.Second)
+	// 单次 SDP 应答发出后无法补交映射，给慢响应和重传留出时间。
+	settings.SetSTUNGatherTimeout(2 * time.Second)
 	config := webrtc.Configuration{}
 	if stun != "" {
 		config.ICEServers = []webrtc.ICEServer{{URLs: []string{stun}}}
@@ -121,7 +123,7 @@ func run() error {
 					stop()
 					return
 				}
-				if writeFrame([]byte("open")) != nil {
+				if writeFrame(openFrame(pair.Local.Address)) != nil {
 					stop()
 					return
 				}
@@ -134,6 +136,18 @@ func run() error {
 	}
 	<-done
 	return nil
+}
+
+// 只报告建连时选中的主机侧地址族。无法识别时沿用原就绪帧，不猜测或发送地址。
+func openFrame(address string) []byte {
+	ip, err := netip.ParseAddr(address)
+	if err != nil {
+		return []byte("open")
+	}
+	if ip.Unmap().Is4() {
+		return []byte("open:IPv4")
+	}
+	return []byte("open:IPv6")
 }
 
 func pump(channel *webrtc.DataChannel, stop func()) {

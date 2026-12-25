@@ -1,12 +1,23 @@
 // 每次协商创建一个受限的本机 WebRTC 子进程。仅通过匿名管道交换长度前缀帧，不开放本机文件服务。
 import { spawn } from "node:child_process";
-import { DirectInbox, DIRECT_STUN } from "../../shared/directTransfer.js";
+import { DirectInbox, DIRECT_STUN, type DirectFamily, type DirectPipe } from "../../shared/directTransfer.js";
 
 /** 只允许一个数据通道媒体段，禁止媒体采集和中继候选。 */
 export function checkOffer(offer: unknown): asserts offer is string {
   if (typeof offer !== "string" || offer.length > 48 * 1024 || !offer.startsWith("v=0") ||
       !/^m=application \d+ UDP\/DTLS\/SCTP webrtc-datachannel\s*$/m.test(offer) ||
       offer.match(/^m=/gm)?.length !== 1 || /\btyp\s+relay\b/i.test(offer)) throw new Error("无效的直连协商");
+}
+
+/** 兼容旧组件的无地址族就绪帧。只允许选路枚举进入已授权的控制帧。 */
+export async function readOpenFamily(peer: Pick<DirectPipe, "receive">): Promise<DirectFamily | undefined> {
+  const frame = new TextDecoder().decode(await peer.receive());
+  switch (frame) {
+    case "open:IPv6": return "IPv6";
+    case "open:IPv4": return "IPv4";
+    case "open": return undefined;
+    default: throw new Error("直连尚未建立");
+  }
 }
 
 export function openPeer(binary: string, offer: string, stun = DIRECT_STUN) {

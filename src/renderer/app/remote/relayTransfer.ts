@@ -1,6 +1,6 @@
 // GTools 云节点文件选路。只在直连不可达时切换，传输方式不改变许可、附件归属与已写入断点。
 import { AUTO_RELAY_LIMIT, checkOffset, DIRECT_BLOCK, DirectDisconnected, packBlock, unpackBlock,
-  type ExchangeBlock } from "../../../shared/directTransfer.js";
+  type DirectFamily, type ExchangeBlock } from "../../../shared/directTransfer.js";
 import { openDirect, type DirectSession, type TransferOptions } from "./directChannel";
 
 export class RelayConfirmationRequired extends Error {}
@@ -9,7 +9,7 @@ type TransferJobOptions = TransferOptions & {
   confirmed: boolean;
   preferRelay: boolean;
   exchange?: ExchangeBlock;
-  route: (value: Route) => void;
+  route: (value: Route, family?: DirectFamily) => void;
   /** 仅用于展示当前块的实时发送进度，不推进已确认断点。 */
   inFlight?: (sent: number, awaitingReceipt: boolean) => void;
 };
@@ -73,7 +73,7 @@ async function relay(options: Options) {
     do {
       options.signal.throwIfAborted();
       if (standby) {
-        options.route("direct");
+        options.route("direct", standby.family);
         return await standby.run(options.position());
       }
       if (Date.now() >= nextProbe && typeof RTCPeerConnection !== "undefined") {
@@ -118,7 +118,7 @@ export async function transferWithFallback(job: TransferJobOptions) {
     let session: DirectSession | undefined;
     try {
       session = await openDirect({ ...options, offset: options.position() });
-      options.route("direct");
+      options.route("direct", session.family);
       return await session.run(options.position());
     } catch (error) {
       options.signal.throwIfAborted();

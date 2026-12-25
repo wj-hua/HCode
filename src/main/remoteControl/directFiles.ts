@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { AUTO_RELAY_LIMIT, type RelayBlock, checkOffset, control, DirectDisconnected, resolveStun, sendControl, type DirectCapability } from "../../shared/directTransfer.js";
 import type { RemoteControlSettings } from "../../shared/types.js";
 import type { RemotePolicyContext } from "./policy.js";
-import { openPeer } from "./directPeer.js";
+import { openPeer, readOpenFamily } from "./directPeer.js";
 import { discardPartial, prepareTarget, relayTarget, transferTarget, type Target } from "./directStorage.js";
 
 type Owner = { nodeId: string; sid: string };
@@ -19,7 +19,7 @@ const LEASE = 65_000;
 export function directCapability(config: RemoteControlSettings, trusted: boolean, binary?: string): DirectCapability | undefined {
   if (config.mode !== "cloud" || !config.enabled || !config.cloudNodeId || !trusted || !binary || !existsSync(binary)) return;
   return { nodeId: config.cloudNodeId, nodeName: config.cloudNodeName || "Mac", relay: true, resources: true,
-    stun: resolveStun(config.directStun) };
+    stun: resolveStun(config.directStun), stunLookup: config.directStun?.trim() ? undefined : true };
 }
 
 export class DirectFiles {
@@ -152,10 +152,10 @@ export class DirectFiles {
   private async run(entry: Ticket, peer: Peer, offset: number, answer: (value: string) => void, probe: boolean) {
     const target = entry.target;
     answer(new TextDecoder().decode(await peer.receive()));
-    if (new TextDecoder().decode(await peer.receive()) !== "open") throw new Error("直连尚未建立");
+    const family = await readOpenFamily(peer);
     this.authorize(entry);
     if (probe) {
-      sendControl(peer, { standby: true, id: target.id });
+      sendControl(peer, { standby: true, id: target.id, family });
       const resume = await control(peer);
       if (resume.id !== target.id || !entry.relayId || resume.relayId !== entry.relayId || entry.writing) {
         throw new Error("切换时中继断点无效");
@@ -164,7 +164,7 @@ export class DirectFiles {
       offset = this.offset(target, resume.offset);
       entry.relayId = undefined;
     }
-    sendControl(peer, { offset: target.destination ? target.offset : offset, id: target.id });
+    sendControl(peer, { offset: target.destination ? target.offset : offset, id: target.id, family });
     try {
       if (!target.complete) await transferTarget(target, peer, offset, () => {
         this.authorize(entry);

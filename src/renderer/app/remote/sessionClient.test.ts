@@ -18,7 +18,7 @@ function peer() {
   const host = new DirectInbox();
   const connection = new AbortController();
   vi.mocked(openPipe).mockResolvedValue({
-    id: "link", first: { id: "link" }, signal: connection.signal,
+    id: "link", first: { id: "link" }, detail: "100 ms · 候选（本端/主机）IPv6 1/2", signal: connection.signal,
     close: () => { connection.abort(); client.fail(); host.fail(); },
     pipe: { send: data => host.push(data), receive: () => client.receive() },
   });
@@ -118,6 +118,7 @@ it("追踪资源直连状态，并在断连失败后允许手动 probe 跳过冷
   await vi.waitFor(() => {
     expect(client.snapshot().phase).toBe("connected");
   });
+  expect(client.snapshot().detail).toContain("IPv6 1/2");
   expect(phases).toContain("connecting");
   expect(phases).toContain("connected");
   expect(openPipe).toHaveBeenCalledTimes(2);

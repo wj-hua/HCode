@@ -119,7 +119,7 @@ function SteeringMessages({ steering }: { steering: QueuedMessage[] }) {
             <div className="flex min-w-0 items-center gap-2">
               <LoaderIcon className="size-3 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
               <span className="shrink-0 font-medium tabular-nums">{statusLabel}</span>
-              {upload ? <RouteBadge route={upload.route === "direct" ? "direct" : "relay"} /> : null}
+              {upload ? <RouteBadge route={upload.route === "direct" ? "direct" : "relay"} family={upload.family} /> : null}
               <span className="min-w-0 flex-1 truncate text-foreground" title={item.text}>
                 {item.text.trim().split("\n")[0] || (item.images.length ? `（${item.images.length} 张图片）` : "（仅附件）")}
               </span>
