@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { checkRemoteInvoke, type RemotePolicyContext } from "../policy.js";
+import { DEFAULT_SETTINGS } from "../../../shared/types.js";
+import { remoteSettings, checkRemoteInvoke, type RemotePolicyContext } from "../policy.js";
 
 const context: RemotePolicyContext = {
   projectPaths: () => ["/project"],
   attachmentsDir: "/attachments",
   sessionState: (key) => key === "session" ? { agent: "codex", permissionMode: "full-access" } : undefined,
 };
+
+it("远程额度面板不能读取或探测主机出口 IP", () => {
+  expect(remoteSettings({ ...DEFAULT_SETTINGS, claudeQuotaIp: "192.0.2.1" }).claudeQuotaIp).toBe("");
+  expect(checkRemoteInvoke(context, "quota:detectIp", [])).toBe(false);
+});
 
 describe("远程权限模式", () => {
   it("允许选择完全放行，也允许从完全放行切回其他模式", () => {

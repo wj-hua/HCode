@@ -119,6 +119,7 @@ export interface InvokeMap {
   "extensions:removeMcp": [[agent: ExtensionAgent, projectPath: string, name: string, scope: string], void];
   "extensions:setSkillEnabled": [[agent: ExtensionAgent, projectPath: string, path: string, name: string, enabled: boolean], void];
   /** 各 CLI 的订阅额度；force 时忽略主进程缓存。 */
+  "quota:detectIp": [[], string];
   "quota:list": [[force?: boolean], AgentQuota[]];
   "projects:list": [[refresh?: boolean], Project[]];
   "workspace:conversation": [[], string];
@@ -284,6 +285,7 @@ export const INVOKE_CHANNELS: readonly InvokeChannel[] = [
   "extensions:addMcp",
   "extensions:removeMcp",
   "extensions:setSkillEnabled",
+  "quota:detectIp",
   "quota:list",
   "projects:list",
   "workspace:conversation",

@@ -397,6 +397,8 @@ export interface QuotaGroup {
 export type QuotaSource = AgentKind;
 
 export interface AgentQuota {
+  /** 本次自动查询跳过的原因，已有额度仍保留原时间。 */
+  autoRefreshPaused?: string;
   agent: QuotaSource;
   /** unavailable：该登录方式没有订阅额度（API key 等）；error：读取失败。 */
   status: "ok" | "unavailable" | "error";
@@ -484,6 +486,8 @@ export interface Settings {
   preventSleepWhileRunning: boolean;
   /** 开启后普通对话可通过 call_agent 系列工具委派其他 AI；关闭时普通对话保持纯聊天，已在运行的调用不受影响。 */
   agentDelegation: boolean;
+  /** 仅限制 Claude 额度自动刷新，留空时不检查出口。 */
+  claudeQuotaIp: string;
   memoryEnabled: boolean;
   /** 任务开始、完成、出错或等待审批时通知；后台发送系统通知。 */
   notifyOnFinish: boolean;
@@ -553,6 +557,7 @@ export const DEFAULT_SETTINGS: Settings = {
   pinnedSessions: [],
   preventSleepWhileRunning: true,
   agentDelegation: false,
+  claudeQuotaIp: "",
   memoryEnabled: false,
   notifyOnFinish: true,
   floatingIndicator: true,

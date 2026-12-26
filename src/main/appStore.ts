@@ -13,6 +13,7 @@ import {
   type SettingsPatch,
 } from "../shared/types.js";
 import { AGENT_KINDS } from "../shared/agents.js";
+import { validateAllowedIp } from "./claudeQuotaIp.js";
 import { sessionPinKey } from "../shared/sessionPins.js";
 
 interface ProjectPrefs {
@@ -47,11 +48,14 @@ function writeJson(path: string, value: unknown) {
 
 /** 合并默认值，并把 v1（只有 claude）的扁平设置迁移到按 CLI 分组的新结构。 */
 function migrateSettings(raw: Record<string, unknown>): Settings {
+  const { claudeQuotaIp = "" } = raw;
   const pick = <T extends object>(value: unknown, fallback: T): T =>
     value && typeof value === "object" ? { ...fallback, ...(value as Partial<T>) } : { ...fallback };
   const settings: Settings = {
     ...DEFAULT_SETTINGS,
     ...(raw as Partial<Settings>),
+    // 旧设置没有此字段时保持关闭。损坏的值不能误当成用户主动解除限制。
+    claudeQuotaIp: typeof claudeQuotaIp === "string" ? claudeQuotaIp : "无效地址",
     interfaceMode: normalizeInterfaceMode(raw.interfaceMode),
     tabRestoreMode: normalizeTabRestoreMode(raw.tabRestoreMode),
     memoryEnabled: raw.memoryEnabled === true,
@@ -98,6 +102,7 @@ export function mergeSettings(current: Settings, patch: SettingsPatch): Settings
   const { agentPaths, defaultPermissionModes, defaultModels, defaultModelModes, lastSelectedModels, defaultEfforts, remoteControl, ...rest } = patch;
   return {
     ...mergeDefined(current, rest),
+    claudeQuotaIp: patch.claudeQuotaIp === undefined ? current.claudeQuotaIp : validateAllowedIp(patch.claudeQuotaIp),
     interfaceMode: patch.interfaceMode === undefined ? current.interfaceMode : normalizeInterfaceMode(patch.interfaceMode),
     tabRestoreMode: patch.tabRestoreMode === undefined ? current.tabRestoreMode : normalizeTabRestoreMode(patch.tabRestoreMode),
     agentPaths: mergeDefined(current.agentPaths, agentPaths),
@@ -168,8 +173,9 @@ export class AppStore {
   }
 
   updateSettings(patch: SettingsPatch): Settings {
-    this.settings = mergeSettings(this.settings, patch);
-    writeJson(this.settingsPath, this.settings);
+    const next = mergeSettings(this.settings, patch);
+    writeJson(this.settingsPath, next);
+    this.settings = next;
     return this.settings;
   }
 

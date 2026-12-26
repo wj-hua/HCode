@@ -61,7 +61,7 @@ function QuotaChip({ quota }: { quota: AgentQuota }) {
         "flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 transition-colors",
         windows.length === 0 && "opacity-40",
       )}
-      title={`${quotaSourceName(quota.agent)}${title ? `：${title}` : ""}`}
+      title={quota.autoRefreshPaused ?? `${quotaSourceName(quota.agent)}${title ? `：${title}` : ""}`}
     >
       <AgentBadge agent={quota.agent} />
       {windows.length ? (
@@ -144,14 +144,21 @@ function AgentSection({ quota, now }: { quota: AgentQuota; now: number }) {
             </span>
           ) : null}
         </div>
-        {quota.status === "error" ? (
+        {quota.autoRefreshPaused ? (
+          <span className="shrink-0 text-ui-xs text-foreground-subtle">自动刷新已暂停</span>
+        ) : quota.status === "error" ? (
           <span className="shrink-0 text-[10px] font-medium text-destructive">异常</span>
         ) : quota.status === "unavailable" ? (
           <span className="shrink-0 text-[10px] font-medium text-foreground-subtlest">未配置</span>
         ) : null}
       </div>
 
-      {quota.status === "error" ? (
+      {quota.autoRefreshPaused && (
+        <p className="text-ui-xs leading-relaxed text-foreground-subtle" role="status">
+          {quota.autoRefreshPaused}。{quota.updatedAt > 0 && "下方为上次查询结果。"}手动刷新不检查 IP。
+        </p>
+      )}
+      {quota.autoRefreshPaused && !quota.updatedAt ? null : quota.status === "error" ? (
         <div className="flex items-start gap-1.5 rounded-lg border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-ui-xs text-destructive">
           <AlertCircleIcon className="mt-0.5 size-3.5 shrink-0" />
           <span className="leading-relaxed break-words">{quota.message || "读取额度失败"}</span>
@@ -234,7 +241,7 @@ export function QuotaIndicator() {
             <span className="text-ui-xs font-semibold tracking-tight text-foreground">订阅额度</span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-border/50 bg-surface px-2 py-0.5 text-[10px] font-medium text-foreground-subtle">
               <span className={cn("size-1.5 rounded-full", loading ? "animate-pulse bg-amber-400" : "bg-emerald-500")} />
-              {loading ? "更新中..." : updatedAt > 0 ? `更新于 ${formatRelativeTime(updatedAt, Math.max(now, updatedAt))}` : "刚刚"}
+              {loading ? "更新中..." : updatedAt > 0 ? `更新于 ${formatRelativeTime(updatedAt, Math.max(now, updatedAt))}` : "暂无数据"}
             </span>
           </div>
           <Button
