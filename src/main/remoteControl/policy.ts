@@ -87,6 +87,7 @@ export function remoteSettings(settings: Settings): Settings {
   return {
     ...settings,
     notifyOnFinish: false,
+    claudeQuotaIp: DEFAULT_SETTINGS.claudeQuotaIp,
     agentPaths: DEFAULT_SETTINGS.agentPaths,
     customSounds: DEFAULT_SETTINGS.customSounds,
     background: DEFAULT_SETTINGS.background,

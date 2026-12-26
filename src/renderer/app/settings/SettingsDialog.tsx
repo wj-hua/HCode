@@ -21,6 +21,7 @@ import {
   NOTIFICATION_SOUND_OPTIONS,
   playNotificationSound,
 } from "../notificationSound";
+import { ClaudeQuotaIpSetting } from "./ClaudeQuotaIpSetting";
 import { ExtensionsSection } from "./ExtensionsSection";
 import { MemorySection } from './MemorySection';
 import { useZCodeIntl } from '@/i18n/IntlProvider.js';
@@ -84,7 +85,7 @@ const NAV_ITEMS: NavItem[] = [
 
 const TAB_KEYWORDS: Record<SettingsTab, string[]> = {
   general: ["通用", "常规", "外观", "主题", "浅色", "深色", "暗色", "模式", "编程", "办公", "语言", "中文", "英文", "壁纸", "背景", "模糊", "蒙层", "系统", "休眠", "睡眠", "标签", "标签页", "恢复", "启动", "theme", "wallpaper", "blur", "sleep", "tab", "restore"],
-  agents: ["模型", "cli", "agent", "claude", "codex", "antigravity", "gemini", "权限", "路径", "版本", "思考", "委派", "effort", "model", "path", "delegation"],
+  agents: ["模型", "额度", "出口", "ip", "自动刷新", "轮询", "cli", "agent", "claude", "codex", "antigravity", "gemini", "权限", "路径", "版本", "思考", "委派", "effort", "model", "path", "delegation"],
   memory: ["记忆", "全局", "项目", "memory"],
   notifications: ["通知", "桌面", "微信", "weixin", "wechat", "声音", "提示音", "潇", "试听", "音频", "静音", "sound", "notify"],
   shortcuts: ["快捷键", "键盘", "按键", "shortcut", "keyboard", ...APP_SHORTCUTS.map((entry) => entry.label.toLowerCase())],
@@ -620,6 +621,8 @@ function AgentSection({ kind }: { kind: AgentKind }) {
           </div>
         )}
       </div>
+
+      {kind === "claude" && <ClaudeQuotaIpSetting />}
 
       {/* 可执行文件路径配置 */}
       <div className="flex flex-col gap-1.5 pt-1">

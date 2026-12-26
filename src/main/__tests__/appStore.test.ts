@@ -44,6 +44,17 @@ describe("AppStore.updateSettings", () => {
     dir = undefined;
   });
 
+  it("Claude 额度出口可保存和清空，非法地址不覆盖上次设置", () => {
+    dir = mkdtempSync(join(tmpdir(), "hcode-store-"));
+    const store = new AppStore(dir);
+    expect(store.settings.claudeQuotaIp).toBe("");
+    store.updateSettings({ claudeQuotaIp: "2001:0db8::1" });
+    expect(() => store.updateSettings({ claudeQuotaIp: "invalid" })).toThrow(/IPv4/);
+    expect(new AppStore(dir).settings.claudeQuotaIp).toBe("2001:db8::1");
+    store.updateSettings({ claudeQuotaIp: "" });
+    expect(new AppStore(dir).settings.claudeQuotaIp).toBe("");
+  });
+
   it("快捷键覆盖值在重启后保留，并可恢复默认", () => {
     dir = mkdtempSync(join(tmpdir(), "hcode-store-"));
     const store = new AppStore(dir);

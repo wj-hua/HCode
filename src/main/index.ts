@@ -31,6 +31,7 @@ import { branchSwitchPreview, commitAndSwitch, commitChanges, commitGraph, creat
 import { buildProjects } from "./projects.js";
 import { ConversationWorkspace } from "./conversationWorkspace.js";
 import { buildShellBootstrapPath, captureLoginShellEnvSnapshot } from "./util/loginShellEnv.js";
+import { ClaudeQuotaIp, detectExitIp } from "./claudeQuotaIp.js";
 import { QuotaService } from "./quotaService.js";
 import { createMainWindow } from "./window.js";
 import { FloatingIndicator } from "./floatingWindow.js";
@@ -241,7 +242,8 @@ async function bootstrap() {
     codex,
     agy,
   }, (projectPaths) => send("sessions:indexChanged", { projectPaths }));
-  quota = new QuotaService(agents, (snapshot) => send("quota:updated", snapshot));
+  const claudeQuotaIp = new ClaudeQuotaIp(() => store.settings.claudeQuotaIp);
+  quota = new QuotaService(agents, (snapshot) => send("quota:updated", snapshot), claudeQuotaIp);
   const extensions = new ExtensionsService(claude, codex, buildAgentEnv);
   const requireSession = (sessionKey: string) => {
     const provider = agents.bySessionKey(sessionKey);
@@ -259,7 +261,8 @@ async function bootstrap() {
   handle("extensions:addMcp", (params) => extensions.addMcp(params));
   handle("extensions:removeMcp", (agent, projectPath, name, scope) => extensions.removeMcp(agent, projectPath, name, scope));
   handle("extensions:setSkillEnabled", (agent, projectPath, path, name, enabled) => extensions.setSkillEnabled(agent, projectPath, path, name, enabled));
-  handle("quota:list", (force) => quota!.list(force));
+  handle("quota:detectIp", detectExitIp);
+  handle("quota:list", (force) => quota!.list(force === true));
 
   const groupedSessions = async (refresh = false) => {
     const all = await agents.allSessions(refresh);

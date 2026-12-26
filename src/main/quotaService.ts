@@ -1,6 +1,7 @@
 // 订阅额度面板的数据源：缓存各来源的额度，过期或被标记变化后重新读取，并推给渲染进程。
 import type { AgentQuota, QuotaSource } from "../shared/types.js";
 import type { AgentRegistry } from "./agents/registry.js";
+import type { ClaudeQuotaIp } from "./claudeQuotaIp.js";
 import { quotaError } from "./agents/quota.js";
 
 /** 缓存有效期：面板打开、窗口聚焦时超过这个时间才重新读取。 */
@@ -24,6 +25,7 @@ export class QuotaService {
   constructor(
     agents: AgentRegistry,
     private readonly emit: (quota: AgentQuota) => void,
+    private readonly claudeQuotaIp?: ClaudeQuotaIp,
   ) {
     this.providers = agents.all().flatMap((provider): QuotaProvider[] =>
       provider.getQuota
@@ -47,7 +49,7 @@ export class QuotaService {
         this.cache.delete(provider.kind);
         return null;
       }
-      return this.fetch(provider);
+      return this.fetch(provider, force);
     }));
     return results.filter((quota): quota is AgentQuota => quota !== null);
   }
@@ -66,23 +68,49 @@ export class QuotaService {
     );
   }
 
-  private fetch(provider: QuotaProvider): Promise<AgentQuota | null> {
+  /** 合并并发查询。其他窗口的手动刷新不能被一次跳过的轮询吞掉。 */
+  private async fetch(provider: QuotaProvider, manual = false): Promise<AgentQuota | null> {
     const kind = provider.kind;
-    let pending = this.inflight.get(kind);
-    if (!pending) {
-      pending = (async () => {
-        if (!(await provider.available())) {
-          this.cache.delete(kind);
-          return null;
-        }
-        const quota = await provider.getQuota().catch((error: unknown) => quotaError(kind, error));
-        this.cache.set(kind, quota);
-        this.emit(quota);
-        return quota;
-      })().finally(() => this.inflight.delete(kind));
-      this.inflight.set(kind, pending);
+    const pending = this.inflight.get(kind);
+    if (pending) {
+      const result = await pending;
+      if (!manual || !result?.autoRefreshPaused) return result;
+      return this.fetch(provider, true);
     }
-    return pending;
+    const request = this.readQuota(provider, manual);
+    this.inflight.set(kind, request);
+    try {
+      return await request;
+    } finally {
+      this.inflight.delete(kind);
+    }
+  }
+
+  /** 只在 Claude 自动查询前探测，缓存读取、手动刷新及其他 CLI 均不增加网络请求。 */
+  private async readQuota(provider: QuotaProvider, manual: boolean): Promise<AgentQuota | null> {
+    const kind = provider.kind;
+    if (!(await provider.available())) {
+      this.cache.delete(kind);
+      return null;
+    }
+    if (kind === "claude" && !manual && this.claudeQuotaIp) {
+      const reason = await this.claudeQuotaIp.pauseReason();
+      if (reason) return this.pauseClaude(reason);
+    }
+    const quota = await provider.getQuota().catch((error: unknown) => quotaError(kind, error));
+    this.cache.set(kind, quota);
+    this.emit(quota);
+    return quota;
+  }
+
+  /** 跳过不算更新。旧数据保持原时间，没有历史时不缓存，下一轮可立即恢复。 */
+  private pauseClaude(reason: string): AgentQuota {
+    const cached = this.cache.get("claude");
+    const previous: AgentQuota = cached ?? { agent: "claude", status: "unavailable", groups: [], updatedAt: 0 };
+    const paused = { ...previous, autoRefreshPaused: reason };
+    if (cached) this.cache.set("claude", paused);
+    this.emit(paused);
+    return paused;
   }
 
   dispose() {
