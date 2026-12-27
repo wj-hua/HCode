@@ -27,9 +27,8 @@ import { AgyAccountBadge, AgyAccountNotice, hasAgyAccountBadge, useAgyAccount } 
 import { QueuedMessages } from "./QueuedMessages";
 import { PromptSuggestionHint } from './PromptSuggestionHint';
 import { promptSuggestionKeyAction, usePromptSuggestion } from './usePromptSuggestion';
-import { drafts, fileDrafts, imageDrafts } from "./drafts";
+import { useComposerDraft } from "./useComposerDraft";
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, readImage } from "./imageInput";
-import { draftKey, loadDraft, saveDraft } from "./persist";
 import { ImageAttachments } from "../ImageAttachments";
 import { FileAttachments, type FileUploadItem } from "../FileAttachments";
 import { hcode, isRemote, remoteBridge } from "../bridge";
@@ -137,11 +136,7 @@ export function Composer({
   const workMode = conversation.compareId ? "chat" : selectedMode ?? "chat";
   const activeCollaboration = useActiveCollaboration(conversation);
   const setSidePanel = useUiStore(state => state.setSidePanel);
-  const persistedKey = draftKey(conversation);
-  // 内存里的草稿优先；重启后从 localStorage 恢复
-  const [text, setText] = useState(() => drafts.get(conversation.viewId) ?? loadDraft(persistedKey).text);
-  const [images, setImages] = useState<ImageInput[]>(() => imageDrafts.get(conversation.viewId) ?? []);
-  const [files, setFiles] = useState<FileInput[]>(() => fileDrafts.get(conversation.viewId) ?? loadDraft(persistedKey).files);
+  const { text, setText, images, setImages, files, setFiles, clearSubmitted } = useComposerDraft(conversation);
   // 云端直传可用时默认走直连优先通道；用户显式切换后才改走原普通云上传。
   const [uploadChannel, setUploadChannel] = useState<DirectUploadChannel>("direct");
   const handleDirectReady = useCallback((file: FileInput) => {
@@ -286,26 +281,6 @@ export function Composer({
       textareaRef.current?.setSelectionRange(nextCaret, nextCaret);
     });
   };
-
-  useEffect(() => {
-    drafts.set(conversation.viewId, text);
-  }, [conversation.viewId, text]);
-
-  useEffect(() => {
-    imageDrafts.set(conversation.viewId, images);
-  }, [conversation.viewId, images]);
-
-  useEffect(() => {
-    fileDrafts.set(conversation.viewId, files);
-  }, [conversation.viewId, files]);
-
-  // 存储 key 变化（草稿发送后有了会话 id、或切换项目）时清掉旧 key
-  const previousKey = useRef(persistedKey);
-  useEffect(() => {
-    if (previousKey.current && previousKey.current !== persistedKey) saveDraft(previousKey.current, "", []);
-    previousKey.current = persistedKey;
-    if (persistedKey) saveDraft(persistedKey, text, files);
-  }, [persistedKey, text, files]);
 
   // 生图操作仅追加到当前会话草稿，编辑重发仍按原消息替换。
   const prefill = useAppStore((state) => state.composerPrefill);
@@ -516,10 +491,8 @@ export function Composer({
   const handOffRunningDraft = (mode: "steer" | "queue") => {
     if (mode === "steer") steer(text, images, files);
     else enqueue(text, images, files);
+    clearSubmitted();
     rememberPrompt(text);
-    setText("");
-    setImages([]);
-    setFiles([]);
   };
 
   const submit = () => {
@@ -540,10 +513,8 @@ export function Composer({
       : send(text, images, files, controller.signal);
     void sending.then((sent) => {
       if (!sent) return;
+      clearSubmitted();
       rememberPrompt(text);
-      setText((current) => current === text ? "" : current);
-      setImages((current) => current === images ? [] : current);
-      setFiles((current) => current === files ? [] : current);
       onSubmitted();
     }).finally(() => {
       if (submitController.current === controller) submitController.current = null;
