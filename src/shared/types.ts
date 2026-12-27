@@ -226,6 +226,8 @@ export interface ChatStateEvent {
   sessionId?: string;
   projectPath: string;
   state: ChatRunState;
+  /** 该事件属于跨 AI 委派或协作／专家模式驱动的子会话回合；用户手动发送普通消息时不置位。 */
+  subSession?: boolean;
   /** 回合外仍在运行的原生后台任务数（如后台命令、后台子代理）；没有时省略。 */
   backgroundTasks?: number;
   /** 本进程收到的后台任务详情及最近结束结果。 */
@@ -491,6 +493,8 @@ export interface Settings {
   memoryEnabled: boolean;
   /** 任务开始、完成、出错或等待审批时通知；后台发送系统通知。 */
   notifyOnFinish: boolean;
+  /** 是否为跨 AI 委派与协作子会话发送完成和出错通知；默认关闭，等待审批仍会通知。 */
+  notifySubSessions: boolean;
   /** HCode 处于后台且有任务运行或等待审批时，在屏幕上显示悬浮窗。 */
   floatingIndicator: boolean;
   notificationSound: NotificationSound;
@@ -560,6 +564,7 @@ export const DEFAULT_SETTINGS: Settings = {
   claudeQuotaIp: "",
   memoryEnabled: false,
   notifyOnFinish: true,
+  notifySubSessions: false,
   floatingIndicator: true,
   notificationSound: "system",
   customSounds: { start: "", done: "", error: "", approval: "" },

@@ -10,6 +10,7 @@ const context: RemotePolicyContext = {
 
 it("远程额度面板不能读取或探测主机出口 IP", () => {
   expect(remoteSettings({ ...DEFAULT_SETTINGS, claudeQuotaIp: "192.0.2.1" }).claudeQuotaIp).toBe("");
+  expect(remoteSettings({ ...DEFAULT_SETTINGS, notifySubSessions: true }).notifySubSessions).toBe(false);
   expect(checkRemoteInvoke(context, "quota:detectIp", [])).toBe(false);
 });
 

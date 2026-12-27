@@ -80,6 +80,8 @@ export interface RemoteControlDeps {
   onStatus(status: RemoteControlStatus): void;
   /** 通知事件的本机监听方；不论远程操控是否开启都会收到。 */
   onNotification?(event: NotificationFeedEvent): void;
+  /** 是否为子会话发送完成和出错通知；缺省关闭，等待审批始终通知。 */
+  notifySubSessions?(): boolean;
   thumbnail?(image: RemoteImage): RemoteImage;
   /** GTools 云中继可选依赖：不影响现有 SSH 隧道模式和既有单元测试。 */
   cloudCredentials?: CloudCredentialStore;
@@ -135,7 +137,7 @@ export class RemoteControlService {
       if (current.enabled && current.mode === "cloud" && (current.cloudNotifications ?? true)) {
         this.cloudTunnel.sendNotification(event);
       }
-    });
+    }, deps.notifySubSessions);
     this.tunnel = new ReverseTunnel(deps.env, (tunnel) => {
       if (deps.config().mode !== "cloud") this.setStatus({ tunnel });
     });
