@@ -602,10 +602,11 @@ export const useAppStore = create<AppState>((set, get) => {
       // 正在查看（窗口聚焦且是当前视图或同一对比组）时不算未读
       const active = get().activeViewId ? get().conversations[get().activeViewId!] : undefined;
       const viewed = document.hasFocus() && !!active && (active.viewId === conv.viewId || (!!conv.compareId && active.compareId === conv.compareId));
+      const shouldNotifyTurn = !event.subSession || get().settings.notifySubSessions;
       if (wasBusy && event.state === "error") {
-        void notify(conv, "error", event.error ?? "未知错误");
+        if (shouldNotifyTurn) void notify(conv, "error", event.error ?? "未知错误");
       } else if (wasBusy && event.state === "idle" && !willContinue) {
-        void notify(conv, "done", lastAssistantText(conv.rows));
+        if (shouldNotifyTurn) void notify(conv, "done", lastAssistantText(conv.rows));
       }
       patchConversation(conv.viewId, {
         ...attached,

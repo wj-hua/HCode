@@ -377,3 +377,53 @@ it("首次读取期间写入的外部最终答复不会被漏掉", async () => {
   await vi.advanceTimersByTimeAsync(200);
   expect(useAppStore.getState().conversations[summary.id]?.rows).toEqual([response("完整答复")]);
 });
+
+it("后台桌面通知默认屏蔽子会话的完成与出错，保留审批通知，开启开关后恢复通知", async () => {
+  const notifications: { title: string; body?: string }[] = [];
+  class MockNotification {
+    onclick: (() => void) | null = null;
+    constructor(title: string, options?: { body?: string }) {
+      notifications.push({ title, body: options?.body });
+    }
+  }
+  vi.stubGlobal("Notification", MockNotification);
+  vi.stubGlobal("document", { hasFocus: () => false });
+  useAppStore.setState((state) => ({
+    settings: { ...state.settings, notifyOnFinish: true, notifySubSessions: false, notificationSound: "none" },
+  }));
+
+  await useAppStore.getState().openSession(summary);
+  emitState("running", { subSession: true });
+  listeners.get("permission:requested")!({
+    sessionKey,
+    interactionId: "perm-1",
+    toolUseId: "tool-1",
+    toolName: "Bash",
+    input: {},
+    title: "运行测试",
+    canAllowForSession: false,
+  });
+  emitState("idle", { subSession: true });
+  emitState("running", { subSession: true });
+  emitState("error", { subSession: true, error: "子会话失败" });
+  await vi.waitFor(() => expect(notifications).toHaveLength(1));
+  expect(notifications[0]?.title).toContain("等待审批");
+
+  // 主会话（非子会话）正常通知。
+  emitState("running");
+  emitState("idle");
+  await vi.waitFor(() => expect(notifications).toHaveLength(2));
+  expect(notifications[1]?.title).toContain("已完成");
+
+  // 开启子会话通知后，子会话的完成与出错均发送桌面通知。
+  useAppStore.setState((state) => ({
+    settings: { ...state.settings, notifySubSessions: true },
+  }));
+  emitState("running", { subSession: true });
+  emitState("idle", { subSession: true });
+  emitState("running", { subSession: true });
+  emitState("error", { subSession: true, error: "子会话报错" });
+  await vi.waitFor(() => expect(notifications).toHaveLength(4));
+  expect(notifications[2]?.title).toContain("已完成");
+  expect(notifications[3]?.title).toContain("运行出错");
+});

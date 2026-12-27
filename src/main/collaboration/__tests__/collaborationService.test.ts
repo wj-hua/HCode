@@ -27,6 +27,7 @@ it.each([{ deliveryCount: 1, initiatorAgent: "claude" as const, executorAgent: "
   const execution = new SessionExecutionService({ prepare: async (input) => input, interrupt: async () => {}, failedToSend: () => {}, finishedSending: () => {}, send: async (input) => {
     let text: string;
     if (input.sessionKey === key) {
+      expect(execution.isSubSession(input.sessionKey)).toBe(false);
       sourceTurns++;
       const tool = (name: string) => input.research!.tools!.find((entry) => entry.name === name)!;
       if (sourceTurns === 1) {
@@ -53,11 +54,13 @@ it.each([{ deliveryCount: 1, initiatorAgent: "claude" as const, executorAgent: "
         text = "汇总真实报告，未运行测试";
       }
     } else if (input.agent === executorAgent) {
+      expect(execution.isSubSession(input.sessionKey)).toBe(true);
       workerTurns++;
       const revised = input.text.includes("这是待核对的审查数据");
       if (revised) expect(input.text).toContain("boundary-1");
       text = JSON.stringify({ summary: !revised ? "正常行为" : "包含失败行为", findings: [{ id: "finding", title: "行为", detail: "源码常量", evidence: [{ path: "source.ts", startLine: 1, endLine: 1, quote: "export const answer = 42;" }] }], limitations: ["未运行测试"] });
     } else {
+      expect(execution.isSubSession(input.sessionKey)).toBe(true);
       reviews++;
       text = JSON.stringify(reviews === 1 ? { verdict: "changesRequested", summary: "遗漏边界", issues: [{ id: "boundary-1", blocking: true, location: "finding", reason: "未讨论失败", evidence: "报告仅讨论正常行为", suggestion: "补充失败行为" }] } : { verdict: "approved", summary: "目标和证据已覆盖", issues: [] });
     }

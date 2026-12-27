@@ -31,6 +31,8 @@ export class NotificationFeed {
     private readonly liveRows?: (sessionKey: string) => ConversationRow[] | undefined,
     /** 每条新事件的本机监听方（如微信通知），与 SSE 订阅无关。 */
     private readonly onEvent?: (event: NotificationFeedEvent) => void,
+    /** 是否为子会话发送完成和出错通知；默认关闭，等待审批始终通知。 */
+    private readonly includeSubSessions: () => boolean = () => false,
   ) {}
 
   get subscriberCount(): number {
@@ -81,6 +83,8 @@ export class NotificationFeed {
     const previous = this.states.get(event.sessionKey);
     this.states.set(event.sessionKey, event);
     if (!previous || !BUSY_STATES.has(previous.state)) return;
+    // 子会话默认只屏蔽完成与出错，避免阻塞主会话的等待审批被静默吞掉。
+    if (event.subSession && !this.includeSubSessions()) return;
     if (event.state === "idle") return this.emit("done", event);
     if (event.state === "error") return this.emit("error", event);
   }

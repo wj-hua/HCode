@@ -48,6 +48,8 @@ it('主 AI 的提示词原样执行，当前项目和权限继承；使用委派
   const prompt = '读取补丁并修复双重旋转，保留旧限制。';
   const result = await f.call({ agent: 'codex', mode: 'execute', prompt });
   expect(f.sent[0]).toMatchObject({ agent: 'codex', text: prompt, projectPath: '/project', permissionMode: 'full-access', model: 'selected-model' });
+  expect(f.execution.isSubSession(f.sent[0]!.sessionKey)).toBe(true);
+  expect(f.execution.isSubSession(source.sessionKey)).toBe(false);
   expect(f.sent[0]?.hosted).toBeUndefined();
   expect(result).toMatchObject({ status: 'succeeded', output: 'CODEX_ACTUAL_RESULT', nativeSessionId: 'native-worker' });
   expect(f.updates.map(call => call.status)).toEqual(['running', 'succeeded']);

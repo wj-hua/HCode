@@ -161,6 +161,21 @@ describe("AppStore.updateSettings", () => {
     expect(restarted.settings.theme).toBe("dark");
   });
 
+  it("子会话通知默认关闭，非法值回退关闭，切换后持久化", () => {
+    dir = mkdtempSync(join(tmpdir(), "hcode-store-"));
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ theme: "dark" }));
+    expect(new AppStore(dir).settings.notifySubSessions).toBe(false);
+
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ notifySubSessions: "yes" }));
+    expect(new AppStore(dir).settings.notifySubSessions).toBe(false);
+
+    const store = new AppStore(dir);
+    store.updateSettings({ notifySubSessions: true });
+    expect(new AppStore(dir).settings.notifySubSessions).toBe(true);
+    store.updateSettings({ notifySubSessions: false });
+    expect(new AppStore(dir).settings.notifySubSessions).toBe(false);
+  });
+
   it("启动恢复模式默认 ask，非法值回退 ask，切换后持久化", () => {
     dir = mkdtempSync(join(tmpdir(), "hcode-store-"));
     writeFileSync(join(dir, "settings.json"), JSON.stringify({ theme: "dark" }));

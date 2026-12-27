@@ -87,7 +87,7 @@ const TAB_KEYWORDS: Record<SettingsTab, string[]> = {
   general: ["通用", "常规", "外观", "主题", "浅色", "深色", "暗色", "模式", "编程", "办公", "语言", "中文", "英文", "壁纸", "背景", "模糊", "蒙层", "系统", "休眠", "睡眠", "标签", "标签页", "恢复", "启动", "theme", "wallpaper", "blur", "sleep", "tab", "restore"],
   agents: ["模型", "额度", "出口", "ip", "自动刷新", "轮询", "cli", "agent", "claude", "codex", "antigravity", "gemini", "权限", "路径", "版本", "思考", "委派", "effort", "model", "path", "delegation"],
   memory: ["记忆", "全局", "项目", "memory"],
-  notifications: ["通知", "桌面", "微信", "weixin", "wechat", "声音", "提示音", "潇", "试听", "音频", "静音", "sound", "notify"],
+  notifications: ["通知", "桌面", "微信", "weixin", "wechat", "声音", "提示音", "潇", "试听", "音频", "静音", "sound", "notify", "子会话", "委派", "协作", "subsession"],
   shortcuts: ["快捷键", "键盘", "按键", "shortcut", "keyboard", ...APP_SHORTCUTS.map((entry) => entry.label.toLowerCase())],
   extensions: ["mcp", "技能", "skill", "扩展", "服务器", "stdio", "http", "tool", "插件"],
   remote: ["远程", "手机", "操控", "口令", "隧道", "remote", "ssh", "mobile"],
@@ -806,6 +806,15 @@ function NotificationsTab() {
           hint="HCode 处于后台且有任务运行或等待审批时，在屏幕右上角显示悬浮窗，点击任务可回到对应会话"
           checked={settings.floatingIndicator}
           onChange={(floatingIndicator) => update({ floatingIndicator })}
+        />
+      </CardGroup>
+
+      <CardGroup title="子会话通知" subtitle="控制跨 AI 委派与协作子会话的通知提醒，默认关闭">
+        <ToggleRow
+          label="开启子会话通知"
+          hint="开启后，跨 AI 委派与协作子会话完成或出错时也会发送通知（涵盖桌面通知、微信通知、GTools 云推送与通知事件流）；关闭时仅屏蔽完成和出错，等待审批仍会通知"
+          checked={settings.notifySubSessions}
+          onChange={(notifySubSessions) => update({ notifySubSessions })}
         />
       </CardGroup>
 

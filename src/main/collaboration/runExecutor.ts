@@ -101,7 +101,9 @@ export class RunExecutor {
     if (!runtime) { runtime = { root, tools, outputSchema: schema }; this.runtimes.set(key, runtime); }
     runtime.outputSchema=schema;
     let result: TurnOutcome;
-    try { await expert?.onStart?.(); result = await this.execution.execute(params, runtime, signal, executionTurnId); }
+    // 规划和最终汇总运行在发起者的主会话上，只有独立 sessionKey 的执行、审查与专家回合属于子会话。
+    const subSession = key !== initiator.sessionKey;
+    try { await expert?.onStart?.(); result = await this.execution.execute(params, runtime, signal, executionTurnId, undefined, { subSession }); }
     catch (error) { result = { sessionKey: key, agent, executionTurnId, outcome: signal.aborted ? "interrupted" : "failed", text: "", error: error instanceof Error ? error.message : String(error) }; }
     if (signal.aborted && result.outcome === "succeeded") result = { ...result, outcome: "cancelled", error: "协作已取消或回合超时" };
     task.status = result.outcome;

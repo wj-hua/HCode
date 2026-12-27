@@ -59,6 +59,7 @@ function migrateSettings(raw: Record<string, unknown>): Settings {
     interfaceMode: normalizeInterfaceMode(raw.interfaceMode),
     tabRestoreMode: normalizeTabRestoreMode(raw.tabRestoreMode),
     memoryEnabled: raw.memoryEnabled === true,
+    notifySubSessions: raw.notifySubSessions === true,
     codexSpeed: raw.codexSpeed === "fast" || raw.codexSpeed === "default" ? raw.codexSpeed : "",
     agentPaths: pick(raw.agentPaths, DEFAULT_SETTINGS.agentPaths),
     defaultPermissionModes: pick(raw.defaultPermissionModes, DEFAULT_SETTINGS.defaultPermissionModes),

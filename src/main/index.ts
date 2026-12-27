@@ -198,7 +198,11 @@ async function bootstrap() {
       else activeGitSessions.delete(event.sessionKey);
       syncSleepBlocker();
       const previous = recentTurnStates.get(event.sessionKey);
-      const enriched = { ...event, sessionId: event.sessionId ?? previous?.sessionId };
+      const enriched: ChatStateEvent = {
+        ...event,
+        sessionId: event.sessionId ?? previous?.sessionId,
+        ...(execution?.isSubSession(event.sessionKey) ? { subSession: true } : {}),
+      };
       if (enriched.sessionId) {
         try {
           const usage = sessionStatistics.record({ agent: event.agent, projectPath: event.projectPath, id: enriched.sessionId }, event.usage ?? {});
@@ -510,12 +514,17 @@ async function bootstrap() {
     execution!.updateSourcePermission(sessionKey, mode);
   });
   handle("chat:setModel", (sessionKey, model) => { if (execution!.isReserved(sessionKey)) throw new Error("请先暂停协作再修改模型"); return requireSession(sessionKey).setModel(sessionKey, model); });
-  handle("chat:close", (sessionKey) => {
+  handle("chat:close", async (sessionKey) => {
     if (execution!.isReserved(sessionKey)) return;
     recentTurnStates.delete(sessionKey);
     sessionGitRoots.delete(sessionKey);
     activeGitSessions.delete(sessionKey);
-    return agents.bySessionKey(sessionKey)?.closeSession(sessionKey);
+    // 先等待关闭期间可能发出的最后一次状态事件，再清理子会话标记，避免误报主会话通知。
+    try {
+      await agents.bySessionKey(sessionKey)?.closeSession(sessionKey);
+    } finally {
+      execution?.forgetSession(sessionKey);
+    }
   });
   handle("permission:respond", (interactionId, decision) => agents.respondPermission(interactionId, decision));
 
@@ -682,6 +691,7 @@ async function bootstrap() {
     env: buildAgentEnv,
     onStatus: (status) => send("remote:status", status),
     onNotification: (event) => weixin.notify(event),
+    notifySubSessions: () => store.settings.notifySubSessions,
   });
   handle("remote:status", () => remote!.getStatus());
   handle("remote:token", () => remoteTokens.get());

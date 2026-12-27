@@ -12,6 +12,8 @@ const FEED_TOKEN = "feed-token-for-tests";
 let dataDir: string;
 let config: RemoteControlSettings;
 let feedToken: string;
+let notifySubSessions: boolean;
+let onNotificationEvents: string[];
 let service: RemoteControlService;
 let base: string;
 
@@ -24,6 +26,8 @@ beforeEach(async () => {
   dataDir = await mkdtemp(join(tmpdir(), "hcode-feed-"));
   config = { enabled: true, localPort: 0, sshHost: "", remoteBind: "", notificationFeed: true };
   feedToken = FEED_TOKEN;
+  notifySubSessions = false;
+  onNotificationEvents = [];
   service = new RemoteControlService({
     config: () => config,
     tokens: tokens(() => "login", () => "login2"),
@@ -33,6 +37,8 @@ beforeEach(async () => {
     invoke: async () => null,
     sessionTitle: async () => "通知链路联调",
     liveRows: () => undefined, hasSession: () => false, staticDir: dataDir, env: () => ({}), onStatus: () => {},
+    onNotification: (event) => onNotificationEvents.push(`${event.sessionKey}:${event.type}`),
+    notifySubSessions: () => notifySubSessions,
   });
   await service.apply();
   base = `http://127.0.0.1:${service.getStatus().port}`;
@@ -43,13 +49,13 @@ afterEach(async () => {
   await rm(dataDir, { recursive: true, force: true });
 });
 
-const state = (sessionKey: string, value: ChatStateEvent["state"]): ChatStateEvent => ({
-  sessionKey, agent: "codex", projectPath: "/p/GTools", state: value, permissionMode: "default",
+const state = (sessionKey: string, value: ChatStateEvent["state"], extra: Partial<ChatStateEvent> = {}): ChatStateEvent => ({
+  sessionKey, agent: "codex", projectPath: "/p/GTools", state: value, permissionMode: "default", ...extra,
 });
 
-function finishTurn(sessionKey: string) {
-  service.publish("chat:state", state(sessionKey, "running"));
-  service.publish("chat:state", state(sessionKey, "idle"));
+function finishTurn(sessionKey: string, extra: Partial<ChatStateEvent> = {}) {
+  service.publish("chat:state", state(sessionKey, "running", extra));
+  service.publish("chat:state", state(sessionKey, "idle", extra));
 }
 
 /** 打开事件流并收集文本，直到出现 expected 次 event: notification 或连接关闭。 */
@@ -129,4 +135,30 @@ it("重新生成订阅令牌后旧令牌失效并断开已有订阅", async () =
   await live;
   expect(service.getStatus().notificationSubscribers).toBe(0);
   expect((await open(auth())).status).toBe(401);
+});
+
+it("子会话通知开关同时作用于本机监听与 SSE 通知流，默认仅放行等待审批", async () => {
+  const first = open(auth(), 2);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  service.publish("chat:state", state("sub-off", "running", { subSession: true }));
+  service.publish("permission:requested", {
+    sessionKey: "sub-off", interactionId: "i-sub", toolUseId: "t-sub", toolName: "Bash", input: {}, canAllowForSession: false,
+  });
+  service.publish("chat:state", state("sub-off", "idle", { subSession: true }));
+  finishTurn("main-1");
+  const seen = await first;
+  seen.close();
+  expect(seen.body).toContain('"type":"approval"');
+  expect(seen.body).toContain('"sessionKey":"main-1"');
+  expect(seen.body).not.toContain('"type":"done","sessionKey":"sub-off"');
+  expect(onNotificationEvents).toEqual(["sub-off:approval", "main-1:done"]);
+
+  notifySubSessions = true;
+  const second = open(auth(), 1);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  finishTurn("sub-on", { subSession: true });
+  const seenAfterToggle = await second;
+  seenAfterToggle.close();
+  expect(seenAfterToggle.body).toContain('"type":"done","sessionKey":"sub-on"');
+  expect(onNotificationEvents).toEqual(["sub-off:approval", "main-1:done", "sub-on:done"]);
 });

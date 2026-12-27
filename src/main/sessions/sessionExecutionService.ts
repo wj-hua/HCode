@@ -38,14 +38,28 @@ export class SessionExecutionService {
   private readonly nativeByTurn = new Map<string, string>();
   private readonly nativeReservations = new Map<string, string>();
   private readonly reservationAliases = new Map<string, string>();
+  /** 当前或最近一次以子会话身份执行（跨 AI 委派、协作／专家子任务）的 sessionKey。 */
+  private readonly subSessionKeys = new Set<string>();
 
   constructor(private readonly host: SessionExecutionHost) {}
+
+  /** 判断该 sessionKey 当前是否归属子会话执行，供主进程过滤完成／出错通知。 */
+  isSubSession(sessionKey: string): boolean {
+    return this.subSessionKeys.has(sessionKey);
+  }
+
+  /** 会话关闭后清理子会话标记，避免残留状态影响后续判断。 */
+  forgetSession(sessionKey: string): void {
+    this.subSessionKeys.delete(sessionKey);
+  }
 
   /** 普通消息在被 Provider 接受后返回；保留原有附件、Git 与用量生命周期。 */
   async send(params: ChatSendParams) {
     const identity = this.identity(params);
     if (this.reservations.has(params.sessionKey) || identity && this.nativeReservations.has(identity)) throw new Error("该会话正在协作，请先停止协作后再发送普通消息");
     if (this.busy.has(params.sessionKey) || identity && this.nativeBusy.has(identity)) throw new Error("该会话仍有活动回合或原生中断未确认");
+    // 用户在独立标签页直接发消息属于主交互回合，清除此前可能遗留的子会话标记。
+    this.subSessionKeys.delete(params.sessionKey);
     const id = randomUUID();
     const abort = new AbortController();
     const tracked = params.agent === "claude" || params.agent === "codex" || params.agent === "agy";
@@ -110,10 +124,13 @@ export class SessionExecutionService {
   }
 
   /** 先登记等待，再发送；即便 CLI 同步返回终态也不会丢结果。 */
-  async execute(params: ChatSendParams, research: ResearchRuntime | undefined, signal: AbortSignal, executionTurnId: string = randomUUID(), onNativeSession?: AgentSendParams['onNativeSession']): Promise<TurnOutcome> {
+  async execute(params: ChatSendParams, research: ResearchRuntime | undefined, signal: AbortSignal, executionTurnId: string = randomUUID(), onNativeSession?: AgentSendParams['onNativeSession'], options?: { subSession?: boolean }): Promise<TurnOutcome> {
     if (signal.aborted) throw new Error("执行已取消");
     const identity = this.identity(params);
     if (this.busy.has(params.sessionKey) || identity && this.nativeBusy.has(identity)) throw new Error("该会话已有活动执行回合");
+    // 在首次状态事件发出前确定归属，且回合结束后保留标记，避免迟到 idle/error 或后台唤醒误报为主会话通知。
+    if (options?.subSession) this.subSessionKeys.add(params.sessionKey);
+    else this.subSessionKeys.delete(params.sessionKey);
     this.busy.add(params.sessionKey);
     this.trackNative(executionTurnId, identity);
     const result = new Promise<TurnOutcome>((resolve, reject) => this.pending.set(executionTurnId, { sessionKey: params.sessionKey, resolve, reject }));

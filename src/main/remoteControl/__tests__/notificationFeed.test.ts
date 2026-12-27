@@ -127,3 +127,37 @@ it("只保留最近 50 条", () => {
   expect(events).toHaveLength(50);
   expect(events[0]!.sessionKey).toBe("s10");
 });
+
+it("默认屏蔽子会话的完成与出错通知，但保留等待审批；开启开关后立即放行子会话通知", () => {
+  let includeSubSessions = false;
+  const emitted: string[] = [];
+  const feed = new NotificationFeed(
+    () => 1000,
+    undefined,
+    undefined,
+    (event) => emitted.push(`${event.sessionKey}:${event.type}`),
+    () => includeSubSessions,
+  );
+
+  // 关闭时：子会话的完成与出错被过滤，等待审批和主会话正常通知。
+  feed.observe("chat:state", state("sub-1", "running", { subSession: true }));
+  feed.observe("permission:requested", permission("sub-1"));
+  feed.observe("chat:state", state("sub-1", "idle", { subSession: true }));
+  feed.observe("chat:state", state("sub-2", "running", { subSession: true }));
+  feed.observe("chat:state", state("sub-2", "error", { subSession: true }));
+  feed.observe("chat:state", state("main-1", "running"));
+  feed.observe("chat:state", state("main-1", "idle"));
+  expect(emitted).toEqual(["sub-1:approval", "main-1:done"]);
+  expect(feed.since(undefined, true).map((event) => `${event.sessionKey}:${event.type}`)).toEqual([
+    "sub-1:approval",
+    "main-1:done",
+  ]);
+
+  // 开启后：同一进程内的子会话完成和出错立即通知。
+  includeSubSessions = true;
+  feed.observe("chat:state", state("sub-3", "running", { subSession: true }));
+  feed.observe("chat:state", state("sub-3", "idle", { subSession: true }));
+  feed.observe("chat:state", state("sub-4", "running", { subSession: true }));
+  feed.observe("chat:state", state("sub-4", "error", { subSession: true }));
+  expect(emitted).toEqual(["sub-1:approval", "main-1:done", "sub-3:done", "sub-4:error"]);
+});

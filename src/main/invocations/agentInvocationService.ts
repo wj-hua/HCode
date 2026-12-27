@@ -163,7 +163,7 @@ export class AgentInvocationService {
         call.nativeSessionId = nativeSessionId; call.seq++;
         await this.publish(call);
         if (executionSignal.aborted) throw new Error('调用已取消，不能开始原生执行');
-      });
+      }, { subSession: true });
       Object.assign(call, { status: outcome.outcome, output: outcome.text, ...(outcome.nativeSessionId ? { nativeSessionId: outcome.nativeSessionId } : {}), ...(outcome.error ? { error: outcome.error } : {}), ...(outcome.usage ? { usage: outcome.usage } : {}) });
     } catch (error) {
       // 元数据读取期间取消尚未派发的任务，可以确认未执行；已派发但未停稳的任务仍保留锁。

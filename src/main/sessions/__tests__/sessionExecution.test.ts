@@ -53,3 +53,46 @@ it("窗口重开使用新 key，原生会话仍共享协作占用与普通回合
   service.acceptOutcome({ sessionKey: alias.sessionKey, agent: "codex", executionTurnId: turnId, outcome: "succeeded", text: "" });
   expect(() => service.reserve(params.sessionKey, "run", `codex:${nativeId}`)).not.toThrow();
 });
+
+it("子会话执行在发送前即标记并在结束后保留，仅在用户主动发送或关闭时清除", async () => {
+  let turnId = "";
+  let seenDuringSend = false;
+  let service!: SessionExecutionService;
+  service = new SessionExecutionService({
+    prepare: async (input) => input,
+    interrupt: async () => {},
+    failedToSend: () => {},
+    finishedSending: () => {},
+    send: async (input) => {
+      turnId = input.executionTurnId!;
+      seenDuringSend = service.isSubSession(input.sessionKey);
+      return { sessionKey: input.sessionKey };
+    },
+  });
+  const pending = service.execute(params, { root: "/project" }, new AbortController().signal, undefined, undefined, { subSession: true });
+  await vi.waitFor(() => expect(turnId).not.toBe(""));
+  expect(seenDuringSend).toBe(true);
+  expect(service.isSubSession(params.sessionKey)).toBe(true);
+  // 子会话仍忙碌时被拒绝的普通发送不能误清子会话标记。
+  await expect(service.send(params)).rejects.toThrow("活动回合");
+  expect(service.isSubSession(params.sessionKey)).toBe(true);
+
+  service.acceptOutcome({ sessionKey: params.sessionKey, agent: "codex", executionTurnId: turnId, outcome: "succeeded", text: "done" });
+  await pending;
+  // 回合结束后保留标记，避免迟到 idle/error 或后台唤醒被误判为主会话。
+  expect(service.isSubSession(params.sessionKey)).toBe(true);
+
+  // 用户手动发送普通消息后清除子会话标记。
+  await service.send(params);
+  expect(seenDuringSend).toBe(false);
+  expect(service.isSubSession(params.sessionKey)).toBe(false);
+  service.acceptOutcome({ sessionKey: params.sessionKey, agent: "codex", executionTurnId: turnId, outcome: "succeeded", text: "user-done" });
+
+  // 非子会话 execute（如协作规划／汇总）不置位；子会话关闭时 forgetSession 清理标记。
+  const childPending = service.execute(params, { root: "/project" }, new AbortController().signal, undefined, undefined, { subSession: true });
+  await vi.waitFor(() => expect(service.isSubSession(params.sessionKey)).toBe(true));
+  service.acceptOutcome({ sessionKey: params.sessionKey, agent: "codex", executionTurnId: turnId, outcome: "succeeded", text: "child-2" });
+  await childPending;
+  service.forgetSession(params.sessionKey);
+  expect(service.isSubSession(params.sessionKey)).toBe(false);
+});
