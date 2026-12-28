@@ -4,6 +4,7 @@ import type { ModelSelectGroup } from "@/ModelConfigSelect.js";
 import { isNoThoughtLevel } from "@/chat-input-toolbar/thoughtLevelOptions.js";
 import { RollingToolbarLabel } from "@/chat-input-toolbar/RollingToolbarLabel.js";
 import { LoaderIcon, RefreshCwIcon, ZapIcon } from "lucide-react";
+import { ComposerCatalog } from "./ComposerCatalog.js";
 import { ComposerProviderMenu } from "@/chat-input-toolbar/ComposerProviderMenu.js";
 import {
   DropdownMenuItem,
@@ -44,6 +45,9 @@ export interface ComposerModelOptions {
   onRetry?: () => void;
   providerLabel: string;
   modelsLabel: string;
+  groupedCatalog?: boolean;
+  recentModels?: readonly string[];
+  catalogHint?: string;
   effortLabel: string;
   effortShortcutLabel?: string;
   selectModelLabel: string;
@@ -420,13 +424,22 @@ export function ComposerModelMenu({
           </DropdownMenuItem>
         </div>
       ) : null}
-      <ScrollFadeViewport
+      {options.groupedCatalog ? (
+        <ComposerCatalog
+          items={group?.items ?? []}
+          selected={normalizedValue}
+          recent={options.recentModels}
+          loading={options.loading}
+          renderItems={renderItems}
+        />
+      ) : <ScrollFadeViewport
         className="max-h-42 flex-initial overflow-x-hidden"
         inert={options.loading || undefined}
         data-composer-model-list
       >
         {group ? renderItems(group.items) : null}
-      </ScrollFadeViewport>
+      </ScrollFadeViewport>}
+      {options.catalogHint && <p className="px-2 py-1 text-ui-xs text-foreground-subtle">{options.catalogHint}</p>}
       <DropdownMenuSeparator className="bg-border/50" />
       <ComposerProviderMenu
         groups={groups}

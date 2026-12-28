@@ -7,14 +7,14 @@ import { CALL_AGENT_TOOL, CALL_AGENTS_TOOL, LIST_AGENT_TARGETS_TOOL, LIST_AGENT_
 import type { SessionExecutionService } from '../sessions/sessionExecutionService.js';
 import type { HostedRuntime } from '../sessions/researchRuntime.js';
 import { InvocationRepository } from './invocationRepository.js';
-import { invocationInputSchema, invocationPermission, parallelInvocationSchema } from './invocationContracts.js';
+import { cliInvocationSchema, cliParallelInvocationSchema, CODEX_CLI_TARGETS, invocationInputSchema, invocationPermission, parallelInvocationSchema } from './invocationContracts.js';
 import type { AgentRegistry } from '../agents/registry.js';
 import { invocationWithModel, listInvocationTargets, validateInvocationTarget, validateScopedInvocationTarget } from './invocationTargets.js';
 import { assertDisjointWriteScopes, assertProjectWriteAvailable } from './invocationWritePolicy.js';
 import { prepareParallelInvocations, scopedInvocationPrompt, scopedInvocationRuntime } from './parallelInvocations.js';
 import { continuationBlockedReason, invocationContinuationList, sourceInvocations } from './invocationContinuation.js';
 
-export const INVOCATION_INSTRUCTIONS = `HCode 提供 call_agent 工具（Claude 的 mcp__hcode__call_agent / Codex 的 hcode_call_agent / agy 的 mcp_hcode_call_agent），可以直接调用 Claude、Codex 或 agy/Gemini 会话。
+export const INVOCATION_INSTRUCTIONS = `HCode 提供 call_agent 工具（Claude 的 mcp__hcode__call_agent / Codex 的 hcode_call_agent / agy 的 mcp_hcode_call_agent），可以直接调用 Claude、Codex、agy/Gemini、dsh/Harness 或 api/自定义渠道。dsh 和 api 仅支持普通 execute，须先查目标能力并指定返回的渠道模型。仅当用户已授权向该渠道发送任务时使用。
 list_agent_targets 工具返回已注册 CLI 的可用状态、模型及限制。调用 Gemini 时 agent=agy，先查询此工具并选择其返回的 Gemini 模型；不把独立 gemini 命令当成 agy，不猜模型名。普通 agy 委派走 ACP，支持交互审批。严格只读和强制文件隔离需单独检查版本，不能自行换成完全放行重试。
 当用户明确要求让某个 AI 执行或审核时，在当前授权范围内实际调用此工具，不只编写供用户手动转交的说明。由你结合当前上下文决定提示词、目标 AI、模式与必要的后续调用；宿主不会替你生成或改写任务提示词。
 跨 AI 委派必须使用 HCode 提供的工具；工具缺失或失败时报告具体原因，不得通过终端启动 claude、codex、agy 等命令代替，除非用户明确要求使用终端。
@@ -53,10 +53,14 @@ export class AgentInvocationService {
   /** 旧 Codex 线程沿用创建时的同步工具目录；两种协议共享准入、计数和执行逻辑。 */
   private bindTools(source: ChatSendParams, sourceTurnId: string, signal: AbortSignal, background?: BackgroundInvocations): HostedRuntime {
     let calls = 0;
-    return { root: source.projectPath, instructions: background ? [INVOCATION_INSTRUCTIONS, BACKGROUND_INSTRUCTIONS].join('\n') : INVOCATION_INSTRUCTIONS,
+    const discover = async (targets?: readonly InvocationAgent[]) => {
+      if (signal.aborted) throw new Error('当前源回合已结束或取消');
+      return listInvocationTargets(this.agents, source, Boolean(background), targets);
+    };
+    const runtime: HostedRuntime = { root: source.projectPath, instructions: background ? [INVOCATION_INSTRUCTIONS, BACKGROUND_INSTRUCTIONS].join('\n') : INVOCATION_INSTRUCTIONS,
       ...(background ? { onSteer: () => background.wake() } : {}), tools: [{
       name: CALL_AGENT_TOOL,
-      description: '委派给 Claude、Codex 或 agy/Gemini。先查询 list_agent_targets。普通审核和执行用 execute 继承主会话权限，在 prompt 明确操作边界。严格只读隔离用 read-only。' +
+      description: '委派给 Claude、Codex、agy/Gemini、dsh/Harness 或 api/自定义渠道。先查询 list_agent_targets。普通审核和执行用 execute 继承主会话权限，在 prompt 明确操作边界。严格只读隔离用 read-only。' +
         (background ? '返回 running 后用 await_agent_result 传入 id=invocationId 等待终态。' : '等待真实结束后返回 status/output/error。'),
       legacyCodexDescription: background ? '后台委派给 Claude、Codex 或 agy/Gemini。先查询 list_agent_targets，提供完整 prompt，read-only 用于审核，execute 用于已授权实现。返回 running 后用 await_agent_result 传入 id=invocationId，等待实际结果。' : '直接调用 Claude、Codex 或 agy/Gemini。先用 list_agent_targets 查询模型与限制；提供完整 prompt，read-only 用于审核，execute 用于已授权实现。等待真实结束后返回 status/output/error，不自动规划、换人或互审。',
       schema: invocationInputSchema.shape,
@@ -70,10 +74,7 @@ export class AgentInvocationService {
       },
     }, {
       name: LIST_AGENT_TARGETS_TOOL, description: '查询可委派的 CLI、原生可用模型、只读和执行能力及审批限制；不启动 AI 任务。', schema: {},
-      execute: async () => {
-        if (signal.aborted) throw new Error('当前源回合已结束或取消');
-        return listInvocationTargets(this.agents, source, Boolean(background));
-      },
+      execute: () => discover(),
     }, {
       name: LIST_AGENT_INVOCATIONS_TOOL, description: '查询当前源会话的最新 AI 调用链，返回原任务、原生会话 ID 和续接条件。用户要求继续或恢复时先查询，再以 continueInvocationId 续接同一子会话；不启动任务。', schema: {},
       execute: async () => {
@@ -94,6 +95,24 @@ export class AgentInvocationService {
         return background ? background.start(launch) : launch(signal);
       },
     }, ...(background ? [background.tool] : [])] };
+    if (source.agent === 'codex' && invocationInputSchema.shape.agent.options.length > CODEX_CLI_TARGETS.length) {
+      runtime.cliOnlyCodex = this.cliOnlyTools(runtime, Boolean(background), () => discover(CODEX_CLI_TARGETS));
+    }
+    return runtime;
+  }
+
+  /** 旧线程沿用创建时的工具定义，共享当前回合的审批、计数、取消和结果等待。 */
+  private cliOnlyTools(runtime: HostedRuntime, background: boolean, discover: () => Promise<unknown>): HostedRuntime {
+    const description = '委派给 Claude、Codex 或 agy/Gemini。先查询 list_agent_targets。普通审核和执行用 execute 继承主会话权限，在 prompt 明确操作边界。严格只读隔离用 read-only。' +
+      (background ? '返回 running 后用 await_agent_result 传入 id=invocationId 等待终态。' : '等待真实结束后返回 status/output/error。');
+    const tools = runtime.tools?.map(tool => {
+      if (tool.name === CALL_AGENT_TOOL) return { ...tool, description, schema: cliInvocationSchema.shape };
+      if (tool.name === CALL_AGENTS_TOOL) return { ...tool, schema: cliParallelInvocationSchema.shape };
+      if (tool.name === LIST_AGENT_TARGETS_TOOL) return { ...tool, execute: discover };
+      return tool;
+    });
+    const instructions = [runtime.instructions, '本线程只注册了 Claude、Codex 和 agy/Gemini，其他委派目标须新建 Codex 会话才能使用。'].join('\n');
+    return { ...runtime, tools, instructions };
   }
 
   /** 准入期间先保留项目，避免普通执行穿过 await；批内只有互不重叠的宿主文件写入。 */

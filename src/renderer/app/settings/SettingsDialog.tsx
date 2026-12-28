@@ -12,7 +12,7 @@ import { Switch } from "@/components/ui/switch.js";
 import { cn } from "@/components/lib/utils.js";
 import QRCode from "qrcode";
 import type { WeixinNotifyStatus } from "@hcode/shared/remoteControl";
-import { errorMessage, useAppStore } from "../store/appStore";
+import { errorMessage, useAppStore, type SettingsTab } from "../store/appStore";
 import { toast } from "@/components/ui/toast.js";
 import { hcode } from "../bridge";
 import {
@@ -21,6 +21,8 @@ import {
   NOTIFICATION_SOUND_OPTIONS,
   playNotificationSound,
 } from "../notificationSound";
+import { HarnessBridgeSetting } from "./HarnessBridgeSetting";
+import { ApiChannels } from "./ApiChannels";
 import { ClaudeQuotaIpSetting } from "./ClaudeQuotaIpSetting";
 import { ExtensionsSection } from "./ExtensionsSection";
 import { MemorySection } from './MemorySection';
@@ -62,7 +64,6 @@ import {
   EyeOff,
 } from "lucide-react";
 
-type SettingsTab = "general" | "agents" | "memory" | "notifications" | "extensions" | "shortcuts" | "remote";
 
 const LAST_SELECTED_MODEL_VALUE = "__hcode_last_selected_model__";
 
@@ -76,6 +77,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { id: "general", label: "通用与外观", desc: "主题、语言、背景与休眠策略", icon: Palette },
   { id: "agents", label: "模型与 CLI", desc: "默认 CLI、模型、权限与 AI 委派", icon: Bot },
+  { id: "api", label: "模型提供商", desc: "管理第三方 API 和模型", icon: Code2 },
   { id: "memory", label: "记忆", desc: "管理全局和项目记忆", icon: Brain },
   { id: "notifications", label: "通知", desc: "桌面通知、提示音与微信通知", icon: Bell },
   { id: "extensions", label: "MCP 与技能", desc: "上下文扩展与技能工具", icon: Boxes },
@@ -85,7 +87,8 @@ const NAV_ITEMS: NavItem[] = [
 
 const TAB_KEYWORDS: Record<SettingsTab, string[]> = {
   general: ["通用", "常规", "外观", "主题", "浅色", "深色", "暗色", "模式", "编程", "办公", "语言", "中文", "英文", "壁纸", "背景", "模糊", "蒙层", "系统", "休眠", "睡眠", "标签", "标签页", "恢复", "启动", "theme", "wallpaper", "blur", "sleep", "tab", "restore"],
-  agents: ["模型", "额度", "出口", "ip", "自动刷新", "轮询", "cli", "agent", "claude", "codex", "antigravity", "gemini", "权限", "路径", "版本", "思考", "委派", "effort", "model", "path", "delegation"],
+  agents: ["插件", "桥接", "插件地址", "dsh", "api", "渠道", "deepseek", "harness", "模型", "额度", "出口", "ip", "自动刷新", "轮询", "cli", "agent", "claude", "codex", "antigravity", "gemini", "权限", "路径", "版本", "思考", "委派", "effort", "model", "path", "delegation"],
+  api: ["api", "模型", "提供商", "渠道", "密钥", "第三方", "自定义", "openai", "gemini", "anthropic", "deepseek"],
   memory: ["记忆", "全局", "项目", "memory"],
   notifications: ["通知", "桌面", "微信", "weixin", "wechat", "声音", "提示音", "潇", "试听", "音频", "静音", "sound", "notify", "子会话", "委派", "协作", "subsession"],
   shortcuts: ["快捷键", "键盘", "按键", "shortcut", "keyboard", ...APP_SHORTCUTS.map((entry) => entry.label.toLowerCase())],
@@ -213,12 +216,14 @@ function Segmented<T extends string>({
 }
 
 function StyledSelect({
+  id,
   value,
   onChange,
   children,
   className,
   disabled,
 }: {
+  id?: string;
   value: string;
   onChange: (val: string) => void;
   children: React.ReactNode;
@@ -228,6 +233,7 @@ function StyledSelect({
   return (
     <div className={cn("relative inline-block", className)}>
       <select
+        id={id}
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
@@ -488,6 +494,8 @@ function AgentSection({ kind }: { kind: AgentKind }) {
   const models = useAppStore((state) => state.models[kind]) ?? AGENTS[kind].models;
   const loadModels = useAppStore((state) => state.loadModels);
   const modelError = useAppStore((state) => state.modelErrors[kind]);
+  const waitingForBridge = kind === "dsh" && !status?.found;
+  const harnessHost = kind === "dsh" ? status?.path : undefined;
   const modelsLoading = useAppStore((state) => state.modelsLoading[kind]);
   const open = useAppStore((state) => state.settingsOpen);
   const [path, setPath] = useState(settings.agentPaths[kind]);
@@ -507,9 +515,9 @@ function AgentSection({ kind }: { kind: AgentKind }) {
   useEffect(() => {
     if (open) {
       setPath(settings.agentPaths[kind]);
-      void loadModels(kind);
+      if (!waitingForBridge) void loadModels(kind, kind === "dsh");
     }
-  }, [open, kind, settings.agentPaths, loadModels]);
+  }, [open, kind, settings.agentPaths, loadModels, waitingForBridge, harnessHost]);
 
   const handleSave = async () => {
     await updateSettings({ agentPaths: { [kind]: path.trim() } });
@@ -544,12 +552,12 @@ function AgentSection({ kind }: { kind: AgentKind }) {
           ) : status.found ? (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-0.5 text-ui-xs font-medium text-emerald-600 dark:text-emerald-400">
               <CheckCircle2 className="size-3" />
-              {status.version ? `版本 ${status.version}` : "已安装"}
+              {kind === "api" ? "已配置" : kind === "dsh" ? `已连接 · ${status.path}` : status.version ? `版本 ${status.version}` : "已安装"}
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-surface px-2.5 py-0.5 text-ui-xs text-foreground-subtle">
               <AlertCircle className="size-3 text-foreground-subtle" />
-              未安装 / 环境变量未找到
+              {kind === "api" ? "未配置" : kind === "dsh" ? "未连接" : "未安装 / 环境变量未找到"}
             </span>
           )}
         </div>
@@ -558,18 +566,24 @@ function AgentSection({ kind }: { kind: AgentKind }) {
       {/* 默认权限模式 & 默认模型两列 */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="flex flex-col gap-1.5">
-          <label className="text-ui-sm font-medium text-foreground">默认权限模式</label>
+          <label htmlFor={`permission-${kind}`} className="text-ui-sm font-medium text-foreground">默认权限模式</label>
           <StyledSelect
+            id={`permission-${kind}`}
             value={settings.defaultPermissionModes[kind]}
             onChange={(val) => void updateSettings({ defaultPermissionModes: { [kind]: val } })}
             className="w-full"
           >
-            {agent.permissionModes.map((item) => (
+            {agent.permissionModes.filter(item => kind !== "dsh" || !item.dangerous).map((item) => (
               <option key={item.mode} value={item.mode}>
                 {item.label} {item.dangerous ? "(⚠️ 放行)" : ""}
               </option>
             ))}
           </StyledSelect>
+          {kind === "api" && (
+            <p className="text-ui-xs text-foreground-subtle" role="status">
+              {agent.permissionModes.find(item => item.mode === settings.defaultPermissionModes.api)?.description}
+            </p>
+          )}
         </div>
 
         <div className="flex flex-col gap-1.5">
@@ -583,7 +597,7 @@ function AgentSection({ kind }: { kind: AgentKind }) {
           >
             <option value={LAST_SELECTED_MODEL_VALUE}>沿用上次手动选择</option>
             {!models.some((item) => item.value === fixedDefaultModel) && (
-              <option value={fixedDefaultModel}>{fixedDefaultModel || "CLI 默认模型"}</option>
+              <option value={fixedDefaultModel}>{fixedDefaultModel || (kind === "api" ? "发送前选择模型" : "CLI 默认模型")}</option>
             )}
             {models.map((item) => (
               <option key={item.value} value={item.value}>
@@ -592,11 +606,15 @@ function AgentSection({ kind }: { kind: AgentKind }) {
             ))}
           </StyledSelect>
           {followLastModel && <p className="text-ui-xs text-foreground-subtle">新会话沿用聊天框中上次手动选择的模型；当前：{defaultModelLabel}</p>}
-          {modelError && <p className="text-ui-xs text-destructive">{modelError}</p>}
-          <button type="button" onClick={() => void loadModels(kind, true)} disabled={modelsLoading} className="flex items-center gap-1 self-start text-ui-xs text-foreground-subtle hover:text-foreground disabled:opacity-50">
-            <RefreshCw className={cn("size-3", modelsLoading && "animate-spin")} />
-            {modelsLoading ? "正在读取模型…" : modelError ? "重试读取模型" : "刷新模型列表"}
-          </button>
+          {!waitingForBridge && (
+            <>
+              {modelError && <p className="text-ui-xs text-destructive">{errorMessage(modelError)}</p>}
+              <button type="button" onClick={() => void loadModels(kind, true)} disabled={modelsLoading} className="flex items-center gap-1 self-start text-ui-xs text-foreground-subtle hover:text-foreground disabled:opacity-50">
+                <RefreshCw className={cn("size-3", modelsLoading && "animate-spin")} />
+                {modelsLoading ? "正在读取模型…" : modelError ? "重试读取模型" : "刷新模型列表"}
+              </button>
+            </>
+          )}
         </div>
 
         {/* 若为 Claude Code，展示默认思考强度 (Effort) */}
@@ -624,7 +642,13 @@ function AgentSection({ kind }: { kind: AgentKind }) {
 
       {kind === "claude" && <ClaudeQuotaIpSetting />}
 
-      {/* 可执行文件路径配置 */}
+      {kind === "api" ? (
+        <Button variant="outline" size="sm" className="self-start" onClick={() => useAppStore.getState().setSettingsOpen(true, "api")}>
+          管理模型提供商
+        </Button>
+      ) : kind === "dsh" ? (
+        <HarnessBridgeSetting status={status} />
+      ) : (
       <div className="flex flex-col gap-1.5 pt-1">
         <div className="flex items-center justify-between text-ui-xs text-foreground-subtle">
           <span>可执行文件路径（留空将从系统 PATH 自动检测）</span>
@@ -667,7 +691,7 @@ function AgentSection({ kind }: { kind: AgentKind }) {
             )}
           </Button>
         </div>
-      </div>
+      </div>)}
     </div>
   );
 }
@@ -691,10 +715,10 @@ function AgentsTab() {
     <div className="flex flex-col gap-6">
       {/* 默认 CLI 选择卡片 */}
       <CardGroup
-        title="新建项目默认 CLI"
-        subtitle="项目还没有会话时选用的智能体引擎；已有会话的项目沿用上次使用的 CLI"
+        title="新建项目默认智能体"
+        subtitle="项目还没有会话时选用的智能体引擎；已有会话的项目沿用上次使用的智能体"
       >
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 p-4">
           {AGENT_KINDS.map((kind) => {
             const isSelected = settings.defaultAgent === kind;
             return (
@@ -728,7 +752,7 @@ function AgentsTab() {
           <div>
             <h3 className="text-ui-base font-semibold text-foreground">智能体独立配置</h3>
             <p className="text-ui-xs text-foreground-subtle">
-              针对各命令行工具独立配置调用权限、默认启动模型以及可执行文件路径
+              配置调用权限、默认模型、Harness 连接和 API 渠道
             </p>
           </div>
           <Button
@@ -752,7 +776,7 @@ function AgentsTab() {
       <CardGroup title="AI 委派" subtitle="普通对话调用其他 AI 的能力，默认关闭">
         <ToggleRow
           label="允许普通对话跨 AI 委派"
-          hint="开启后 Claude/Codex/Antigravity 会话可通过 call_agent 调用其他 AI；已有 Codex 会话需新建才生效，已有 Claude、Antigravity 会话从下一条消息起生效。关闭后，已有 Codex 会话仍可能保留委派工具，需新建会话才完全停用。会增加 token 消耗"
+          hint="开启后 Claude/Codex/Antigravity 会话可通过 call_agent 调用其他 AI，包括自定义 API 和 Harness（限完全放行的主会话）；已有 Codex 会话需新建才生效，已有 Claude、Antigravity 会话从下一条消息起生效。关闭后，已有 Codex 会话仍可能保留委派工具，需新建会话才完全停用。会增加 token 消耗"
           checked={settings.agentDelegation}
           onChange={(agentDelegation) => void updateSettings({ agentDelegation })}
         />
@@ -1407,13 +1431,10 @@ function RemoteTab() {
 export function SettingsDialog() {
   const open = useAppStore((state) => state.settingsOpen);
   const setOpen = useAppStore((state) => state.setSettingsOpen);
-  const storeTab = useAppStore((state) => state.settingsTab);
-  const [tab, setTab] = useState<SettingsTab>(storeTab || "general");
+  const tab = useAppStore((state) => state.settingsTab);
   const [searchQuery, setSearchQuery] = useState("");
 
-  useEffect(() => {
-    if (open && storeTab) setTab(storeTab);
-  }, [open, storeTab]);
+
 
   const matchesTab = (tabId: SettingsTab) => {
     if (!searchQuery.trim()) return true;
@@ -1474,7 +1495,7 @@ export function SettingsDialog() {
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => setTab(item.id)}
+                      onClick={() => setOpen(true, item.id)}
                       className={cn(
                         "flex items-center justify-between rounded-xl px-3 py-2.5 text-ui-base transition-all text-left cursor-pointer",
                         active
@@ -1503,7 +1524,8 @@ export function SettingsDialog() {
           </nav>
 
           {/* 右侧设置主面板 */}
-          <main className="flex-1 min-w-0 overflow-y-auto px-7 py-6">
+          <main key={tab} className="flex-1 min-w-0 overflow-y-auto px-7 py-6">
+            {tab === "api" && <ApiChannels />}
             {tab === "general" && <GeneralTab />}
             {tab === "agents" && <AgentsTab />}
             {tab === "memory" && <MemoryTab />}

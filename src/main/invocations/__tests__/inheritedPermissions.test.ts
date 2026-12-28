@@ -30,13 +30,17 @@ it.each([
   }
   expect(data.sent.map(sent => sent.permissionMode)).toEqual(expected);
   expect(data.sent.every(sent => !sent.research && sent.text === review.prompt)).toBe(true);
-  expect(discovery).toMatchObject(expected.map(inheritedPermissionMode => ({ inheritedPermissionMode, canExecute: true })));
+  expect(discovery).toMatchObject([
+    ...expected.map(inheritedPermissionMode => ({ inheritedPermissionMode, canExecute: true })),
+    {agent:'dsh',canExecute:expected[1]==='full-access',canReadOnly:false,canExecuteScopedParallel:false},
+    {agent:'api',canExecute:true,canReadOnly:false,canExecuteScopedParallel:false},
+  ]);
 });
 
 it.each([['claude', 'plan'], ['codex', 'read-only']] as const)('%s 的 %s 只允许受限委派，能力查询与准入一致', async (agent, permissionMode) => {
   const runtime = data.service.tools({ ...data.source, agent, permissionMode }, 'limited', data.abort.signal);
   const discovery = await runtime.tools!.find(tool => tool.name === 'list_agent_targets')!.execute({});
-  expect(discovery).toMatchObject(targets.map(() => ({ canExecute: false, canExecuteParallel: false, canExecuteScopedParallel: false })));
+  expect(discovery).toMatchObject([...targets, 'dsh', 'api'].map(agent => ({ agent, canExecute: false, canExecuteParallel: false, canExecuteScopedParallel: false })));
   await expect(callAndWait(runtime, { ...review, agent: 'claude' })).rejects.toThrow('计划模式');
   await expect(callAndWait(runtime, { tasks: data.tasks }, 'call_agents')).rejects.toThrow('计划模式');
   await callAndWait(runtime, { ...review, mode: 'read-only', agent: 'claude' });

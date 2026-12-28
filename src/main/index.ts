@@ -1,3 +1,10 @@
+import { z } from "zod";
+import { ChannelStore } from "./agents/api/channels.js";
+import { ApiHistory } from "./agents/api/history.js";
+import { ApiAgent } from "./agents/api/apiAgent.js";
+import { discover } from "./agents/api/client.js";
+import { harnessPluginPath } from "./agents/harness/pluginPath.js";
+import { HarnessAgent } from "./agents/harness/harnessAgent.js";
 import { SessionStatisticsStore } from "./sessions/sessionStatistics.js";
 import { presentationForRun, presentationForDraft } from "../shared/collaborationPresentation.js";
 import { execFile } from "node:child_process";
@@ -11,7 +18,7 @@ import { MemoryRepository } from './memory/memoryRepository.js';
 import { MemoryService } from './memory/memoryService.js';
 import { mergeHosted } from './sessions/researchRuntime.js';
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, clipboard, dialog, ipcMain, net, powerMonitor, powerSaveBlocker, protocol, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, shell } from "electron";
 import type { EventChannel, EventMap, InvokeChannel, InvokeMap } from "../shared/ipc.js";
 import { parseExternalLink, type ExternalSessionRequest } from "../shared/externalLinks.js";
 import { AGENTS } from "../shared/agents.js";
@@ -241,7 +248,21 @@ async function bootstrap() {
     join(app.getPath("userData"), "agy-titles.json"),
     join(app.getPath("userData"), "agy-accounts.json"),
   );
+  const channels = new ChannelStore(join(app.getPath("userData"), "api-channels.enc"), safeStorage);
+  const api = new ApiAgent(events, channels, new ApiHistory(join(app.getPath("userData"), "api-sessions")));
+  const dsh = new HarnessAgent(events);
+  // 凭据管理仅供本机窗口使用，不列入远程通道白名单。
+  handle("channels:list", () => channels.list());
+  handle("channels:save", draft => channels.save(draft));
+  handle("channels:discover", draft => discover(channels.prepare(draft, true)));
+  handle("harness:pluginPath", () => harnessPluginPath(app.isPackaged ? process.resourcesPath : app.getAppPath()));
+  handle("harness:observe", async (ref, key) => {
+    if (ref.agent !== "dsh" || !z.uuid().safeParse(key).success || agents.bySessionKey(key)) throw Error("Harness 会话身份无效");
+    const stream = await dsh.attach(key, { sessionId: ref.id, projectPath: ref.projectPath });
+    return stream.snapshot();
+  });
   const agents = new AgentRegistry({
+    api, dsh,
     claude,
     codex,
     agy,

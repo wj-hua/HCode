@@ -4,7 +4,13 @@ module.exports = {
   productName: "HCode",
   protocols: [{ name: "HCode", schemes: ["hcode"] }],
   directories: { output: "release", buildResources: "resources" },
-  files: ["out/**/*", "!out/**/*.map", "!out/test/**", "package.json"],
+  files: ["out/**/*", "!out/**/*.map", "!out/test/**", "package.json", "docs/pi-ai-LICENSE.txt"],
+  // Harness 在独立进程中安装本地目录，插件必须随应用放在 ASAR 外面。
+  extraResources: [{
+    from: "plugins/hcode-harness",
+    to: "plugins/hcode-harness",
+    filter: ["package.json", ...require("./plugins/hcode-harness/package.json").files],
+  }],
   asar: true,
   asarUnpack: ["out/native/hcode-direct", "out/native/*.dylib", "out/native/validation-shell.sh", "node_modules/node-pty/**/*"],
   npmRebuild: false,

@@ -16,11 +16,11 @@ function agyReadOnlySupported(version: string | undefined, platform: NodeJS.Plat
 }
 
 /** 模型列表失败作为目标不可用原因展示，不把失败伪装为没有模型。 */
-export async function listInvocationTargets(agents: AgentRegistry, source: ChatSendParams, background: boolean, platform: NodeJS.Platform = process.platform) {
+export async function listInvocationTargets(agents: AgentRegistry, source: ChatSendParams, background: boolean, targets: readonly InvocationAgent[] = INVOCATION_AGENTS, platform: NodeJS.Platform = process.platform) {
   const permissions = inheritedPermissions(source);
   const canExecute = Boolean(permissions);
   const parallelExecution = ordinaryParallelGuidance(canExecute, background);
-  return Promise.all(INVOCATION_AGENTS.map(async agent => {
+  return Promise.all(targets.map(async agent => {
     try {
       const provider = agents.get(agent);
       const status = await provider.getStatus();
@@ -28,6 +28,13 @@ export async function listInvocationTargets(agents: AgentRegistry, source: ChatS
       const models = await provider.listModels();
       const selectableModels = agent === 'agy' ? models.filter(model => model.value.startsWith(GEMINI_MODEL_PREFIX)) : models;
       if (agent === 'agy' && !selectableModels.length) return { agent, available: false, reason: 'agy 未返回可用 Gemini 模型', limitation: AGY_LIMITATION };
+      if (agent === 'dsh' || agent === 'api') {
+        const allowed = canExecute && (agent === 'api' || permissions?.codex === 'full-access');
+        return { agent, available: true, canExecute: allowed, canReadOnly: false, canExecuteScopedParallel: false,
+          canExecuteParallel: allowed && background, models: selectableModels.filter(model => model.value),
+          ...(allowed ? { inheritedPermissionMode: agent === 'api' ? 'chat' : 'harness' } : {}),
+          limitation: agent === 'api' ? '指定渠道模型，仅文字，无本地工具' : '仅完全放行的主会话可委派，仍限制为 Harness 工作区，审批在 Harness 处理' };
+      }
       const canReadOnly = agent === 'codex' ? isCodexResearchVersion(status.version) : agent !== 'agy' || agyReadOnlySupported(status.version, platform);
       return {
         agent, available: true, version: status.version, canReadOnly,
@@ -63,6 +70,11 @@ export async function validateInvocationTarget(agents: AgentRegistry, input: Age
   const status = await provider.getStatus();
   if (!status.found) throw new Error(status.error ?? `未安装 ${AGENTS[input.agent].name} CLI`);
   if (input.agent === 'codex' && input.mode === 'read-only' && !isCodexResearchVersion(status.version)) throw new Error(`Codex ${status.version ?? '未知版本'} 尚未通过研究隔离验证，不能改用普通执行`);
+  if (input.agent === 'api' || input.agent === 'dsh') {
+    if (input.mode !== 'execute') throw new Error('该目标不支持严格只读或文件隔离');
+    if (!input.model || !(await provider.listModels()).some(item=>item.value===input.model)) throw new Error('请先选择目标返回的渠道模型');
+    return;
+  }
   if (input.agent !== 'agy') return;
   if (input.mode === 'read-only' && !agyReadOnlySupported(status.version, platform)) throw new Error(`agy ${status.version ?? '未知版本'} 在当前平台尚未验证只读委派，不能改用普通执行`);
   const models = (await provider.listModels()).filter(model => model.value.startsWith(GEMINI_MODEL_PREFIX));

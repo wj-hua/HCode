@@ -6,10 +6,12 @@ import { z } from 'zod';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CodexSession } from '../codexSession.js';
 import type { AppServerClient, ServerRequest } from '../appServerClient.js';
-import type { ResearchRuntime } from '../../../sessions/researchRuntime.js';
+import { parallelInvocationFixture } from '../../../invocations/__tests__/parallelInvocationFixture.js';
+import { codexResearchTools } from '../researchTools.js';
+import { mergeHosted, type ResearchRuntime } from '../../../sessions/researchRuntime.js';
 import type { ChatStateEvent } from '../../../../shared/types.js';
 const directories: string[] = [];
-afterEach(async () => { for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true }); });
+afterEach(async () => { vi.unstubAllEnvs(); for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true }); });
 async function fixture(research = false, resumed = false, holdTurnReply = false, experimentalApi = true) {
   const directory = await mkdtemp(join(tmpdir(), 'hcode-continued-read-'));
   directories.push(directory);
@@ -23,6 +25,10 @@ async function fixture(research = false, resumed = false, holdTurnReply = false,
   const runtime: ResearchRuntime = { root, tools: [{ name: 'delegate_task', description: 'delegate', schema: { taskId: z.string() }, execute: delegate }] };
   const states: ChatStateEvent[] = [];
   const client = {
+    call: async (method: string) => {
+      if (method === 'thread/read') return { thread: { id: 'thread', path: join(directory, 'rollout.jsonl') } };
+      throw new Error(`未配置传输：${method}`);
+    },
     running: true, experimentalApi, hostedToolsUnavailableReason: 'CLI 协议缺少 thread/start.dynamicTools', ensureStarted: async () => {},
     request: async (method: string, params: Record<string, unknown>) => {
       requests.push({ method, params });
@@ -209,4 +215,44 @@ it('旧 Codex 线程没有结果工具时保持原协议，不更换线程或假
     expect(await data.call(2, 'hcode_await_agent_result', {})).toMatchObject({ success: false });
     expect(data.requests.filter(request => request.method === 'thread/start')).toHaveLength(1);
   } finally { data.session.close(); }
+});
+
+it.each([true, false])('恢复三种 CLI 的原生线程，保留委派范围和记忆工具（后台 %s）', async background => {
+  const data = await fixture(false, true);
+  const invocation = await parallelInvocationFixture();
+  try {
+    vi.stubEnv('CODEX_HOME', data.directory);
+    const source = { ...invocation.source, projectPath: data.root, agent: 'codex' as const, permissionMode: 'full-access' as const };
+    const runtime = invocation.service.tools(source, 'resume', invocation.abort.signal);
+    const memory = { root: data.root, tools: [{ name: 'memory_search', description: '查询记忆', schema: {}, execute: async () => ['保留记忆'] }] };
+    const catalog = codexResearchTools(mergeHosted([background ? runtime : runtime.legacyCodex, memory])!);
+    // 固定升级前的两处目标枚举及描述，其他字段沿用真实协议。
+    const targets = ['claude', 'codex', 'agy'];
+    const single = catalog.find(tool => tool.name === 'hcode_call_agent')!;
+    single.description = '委派给 Claude、Codex 或 agy/Gemini。先查询 list_agent_targets。普通审核和执行用 execute 继承主会话权限，在 prompt 明确操作边界。严格只读隔离用 read-only。' +
+      (background ? '返回 running 后用 await_agent_result 传入 id=invocationId 等待终态。' : '等待真实结束后返回 status/output/error。');
+    const batch = catalog.find(tool => tool.name === 'hcode_call_agents')!;
+    const singleFields = single.inputSchema.properties as { agent: { enum: string[] } };
+    const batchFields = batch.inputSchema.properties as { tasks: { items: { properties: typeof singleFields } } };
+    singleFields.agent.enum = targets;
+    batchFields.tasks.items.properties.agent.enum = targets;
+    await writeFile(join(data.directory, 'rollout.jsonl'), JSON.stringify({ type: 'session_meta', payload: { id: 'thread', dynamic_tools: catalog } }) + '\n');
+    await data.session.configureHosted(mergeHosted([runtime, memory]));
+    await data.session.send('升级后继续普通对话');
+    expect(data.states.at(-1)?.error).toBeUndefined();
+    expect(data.requests.filter(request => request.method === 'thread/start')).toHaveLength(0);
+    expect(data.requests.find(request => request.method === 'turn/start')?.params.threadId).toBe('thread');
+    const discovery = await data.call(1, 'hcode_list_agent_targets', {});
+    expect(JSON.parse(discovery.contentItems[0]!.text).map((item: { agent: string }) => item.agent)).toEqual(targets);
+    expect(await data.call(2, 'hcode_memory_search', {})).toMatchObject({ success: true });
+    const input = { mode: 'execute', prompt: '验证', model: 'selected-model' };
+    expect(await data.call(3, 'hcode_call_agent', { ...input, agent: 'api' })).toMatchObject({ success: false });
+    expect(await data.call(4, 'hcode_call_agents', { tasks: [{ ...invocation.tasks[0], agent: 'dsh' }] })).toMatchObject({ success: false });
+    expect(invocation.sent).toHaveLength(0);
+    const result = await data.call(5, 'hcode_call_agent', { ...input, agent: 'codex' });
+    const receipt = JSON.parse(result.contentItems[0]!.text);
+    expect(receipt.status).toBe(background ? 'running' : 'succeeded');
+    if (background) expect(await data.call(6, 'hcode_await_agent_result', { id: receipt.invocationId })).toMatchObject({ success: true });
+    expect(invocation.sent).toHaveLength(1);
+  } finally { data.session.close(); await invocation.cleanup(); }
 });

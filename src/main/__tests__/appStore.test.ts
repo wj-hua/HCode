@@ -103,6 +103,21 @@ describe("AppStore.updateSettings", () => {
     expect(settings).not.toHaveProperty("claudePath");
   });
 
+  it("API 最近选择从旧设置恢复，按渠道区分同名模型并去重，仅保留最近三项", () => {
+    dir = mkdtempSync(join(tmpdir(), "hcode-store-"));
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({
+      lastSelectedModels: { api: "qwen/org/model" }, recentApiModels: [42, null, "无渠道"],
+    }));
+    const store = new AppStore(dir);
+    expect(store.settings.recentApiModels).toEqual(["qwen/org/model"]);
+    for (const api of ["direct/org/model", "qwen/org/model", "direct/pro", "other/flash"]) {
+      store.updateSettings({ lastSelectedModels: { api } });
+    }
+    store.updateSettings({ lastSelectedModels: { codex: "gpt" } });
+    expect(new AppStore(dir).settings.recentApiModels).toEqual(["other/flash", "direct/pro", "qwen/org/model"]);
+    expect(getDefaultModel(store.settings, "api")).toBe(DEFAULT_SETTINGS.defaultModels.api);
+  });
+
   it("各 CLI 分别持久化模型策略与手动选择，空串与尚未选择可区分", () => {
     dir = mkdtempSync(join(tmpdir(), "hcode-store-"));
     const store = new AppStore(dir);

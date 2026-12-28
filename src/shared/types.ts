@@ -7,7 +7,7 @@ import type { BackgroundTask } from './backgroundTasks.js';
 export type { ConversationRow };
 
 /** 以后接入其他 CLI 时在这里扩展。 */
-export type AgentKind = "claude" | "codex" | "agy";
+export type AgentKind = "claude" | "codex" | "agy" | "dsh" | "api";
 
 /** 各 CLI 的权限模式取值不同，可选值见 shared/agents.ts 的 AGENTS[kind].permissionModes。 */
 export type PermissionMode = string;
@@ -17,6 +17,9 @@ export interface ModelOption {
   value: string;
   label: string;
   description?: string;
+  /** 分组展示使用独立字段，避免从带分隔符的名称中反推提供商。 */
+  providerName?: string;
+  modelName?: string;
   /** 该模型可选的思考强度（按由低到高排列）；为空表示不支持调节。 */
   efforts?: string[];
 }
@@ -232,6 +235,8 @@ export interface ChatStateEvent {
   backgroundTasks?: number;
   /** 本进程收到的后台任务详情及最近结束结果。 */
   backgroundTaskDetails?: BackgroundTask[];
+  /** 连接时读取的 Harness 预设与权限，实际发送时由宿主重新校验。 */
+  nativePermission?: string;
   error?: string;
   permissionMode: PermissionMode;
   model?: string;
@@ -478,6 +483,8 @@ export interface Settings {
   defaultModelModes: Record<AgentKind, "fixed" | "lastSelected">;
   /** 未选择过时缺省；空串表示用户手动选择了 CLI 默认模型。 */
   lastSelectedModels: Partial<Record<AgentKind, string>>;
+  /** 从手动选模记录派生，只保存完整的渠道/模型 ID。 */
+  recentApiModels: string[];
   /** 输入框里最近选择的思考强度（空串 = CLI 默认），新建会话沿用。 */
   defaultEfforts: Record<AgentKind, string>;
   /** Codex 输入框最近选择的速度，新会话沿用。 */
@@ -539,7 +546,7 @@ export interface RemoteControlSettings {
 type PerAgentSettingKey = "agentPaths" | "defaultPermissionModes" | "defaultModels" | "defaultModelModes" | "lastSelectedModels" | "defaultEfforts";
 
 /** settings:set 的补丁：按 CLI 分组的字段只需传要改的 CLI，主进程逐项合并。 */
-export type SettingsPatch = Partial<Omit<Settings, PerAgentSettingKey | "remoteControl">> & {
+export type SettingsPatch = Partial<Omit<Settings, PerAgentSettingKey | "remoteControl" | "recentApiModels">> & {
   [K in PerAgentSettingKey]?: Partial<Settings[K]>;
 } & { remoteControl?: Partial<RemoteControlSettings> };
 
@@ -551,12 +558,13 @@ export const DEFAULT_SETTINGS: Settings = {
   tabRestoreMode: "ask",
   defaultAgent: "claude",
   projectDefaultAgents: {},
-  agentPaths: { claude: "", codex: "", agy: "" },
-  defaultPermissionModes: { claude: "default", codex: "on-request", agy: "default" },
-  defaultModels: { claude: "", codex: "", agy: "" },
-  defaultModelModes: { claude: "fixed", codex: "fixed", agy: "fixed" },
+  agentPaths: { dsh: "", api: "", claude: "", codex: "", agy: "" },
+  defaultPermissionModes: { dsh: "harness", api: "chat", claude: "default", codex: "on-request", agy: "default" },
+  defaultModels: { dsh: "", api: "", claude: "", codex: "", agy: "" },
+  defaultModelModes: { dsh: "fixed", api: "fixed", claude: "fixed", codex: "fixed", agy: "fixed" },
   lastSelectedModels: {},
-  defaultEfforts: { claude: "", codex: "", agy: "" },
+  recentApiModels: [],
+  defaultEfforts: { dsh: "", api: "", claude: "", codex: "", agy: "" },
   codexSpeed: "",
   pinnedSessions: [],
   preventSleepWhileRunning: true,

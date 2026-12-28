@@ -4,7 +4,7 @@ import { AWAIT_AGENT_RESULT } from "../../../shared/agentInvocation.js";
 import { HostedToolCalls } from "./hostedToolCalls.js";
 import { assertInvocationThreadIdle } from './invocationRecovery.js';
 import type { AgentSendParams } from '../types.js';
-import { assertToolCatalog, readToolCatalog, sourceCatalogReason, type CodexToolSpec } from "./toolCatalog.js";
+import { assertToolCatalog, readToolCatalog, selectHostedCatalog, sourceCatalogReason, type CodexToolSpec } from "./toolCatalog.js";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type {
@@ -151,6 +151,12 @@ export class CodexSession {
   get isBusy(): boolean {
     return this.state === "running" || this.state === "awaitingApproval";
   }
+
+  /** 普通续聊首次绑定或断线后须确认写入权。研究和委派仍由任务生命周期接收失败终态。 */
+  needsResumeConfirmation(onNativeSession?: AgentSendParams["onNativeSession"]): boolean {
+    return Boolean(this.threadId && !this.attached && !this.research && !onNativeSession);
+  }
+
   private research: ResearchRuntime | undefined;
   private hosted: HostedRuntime | undefined;
   private requestedHosted: HostedRuntime | undefined;
@@ -191,10 +197,11 @@ export class CodexSession {
       contextUsedPercent: this.usage.contextUsedPercent,
     } : undefined;
     const asyncReply = readAsyncReply(text).length > 0;
+    let pendingResume = this.needsResumeConfirmation(onNativeSession);
     const beginTurn = () => this.projector.beginLocalTurn(text, Date.now(), images, files, executionTurnId);
     // 新回合的异步答案回显也是问题关闭的依据，须等原生接受后才写入。
     if (asyncReply) this.beginAcceptedReply = beginTurn;
-    else beginTurn();
+    else if (!pendingResume) beginTurn();
     this.flushNow();
     this.setState("running");
     try {
@@ -203,6 +210,12 @@ export class CodexSession {
         await assertInvocationThreadIdle(this.host.client, this.threadId, this.projectPath, this.attached);
       }
       await this.attach();
+      // 未拿到写入权的消息不能成为本地用户回合，否则会使原生分叉位置与界面计数不一致。
+      if (pendingResume && !asyncReply) {
+        beginTurn();
+        this.flushNow();
+      }
+      pendingResume = false;
       if (onNativeSession) {
         if (!this.threadId) throw new Error('Codex 未返回原生会话 ID，不能开始委派任务');
         await assertInvocationThreadIdle(this.host.client, this.threadId, this.projectPath, true);
@@ -257,7 +270,7 @@ export class CodexSession {
       this.bindHostedTools(result.turn.id);
     } catch (error) {
       this.fail(error instanceof Error ? error.message : String(error));
-      if (asyncReply) throw error;
+      if (asyncReply || pendingResume) throw error;
     }
   }
 
@@ -301,11 +314,7 @@ export class CodexSession {
         this.catalog = catalog as CodexToolSpec[];
       }
       if (this.hosted && !this.research && !this.catalog) this.catalog = await readToolCatalog(this.host.client, this.threadId) as CodexToolSpec[];
-      const result = await this.host.client.request<{ model?: string; activePermissionProfile?: { id: string } }>("thread/resume", {
-        threadId: this.threadId,
-        ...common,
-        excludeTurns: true,
-      });
+      const result = await this.resumeThread(this.threadId, common);
       this.validateResearchProfile(result.activePermissionProfile);
       this.reportedModel = result.model;
     } else {
@@ -324,6 +333,18 @@ export class CodexSession {
     this.validateHostedCatalog();
     this.attached = true;
     this.emitState();
+  }
+
+  /** 只转换原线程的写入冲突，其他原生错误原样交给调用方。分叉须由用户选择。 */
+  private async resumeThread(threadId: string, options: Record<string, unknown>) {
+    try {
+      return await this.host.client.request<{ model?: string; activePermissionProfile?: { id: string } }>("thread/resume", {
+        threadId, ...options, excludeTurns: true,
+      });
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== `thread ${threadId} already has an active writer`) throw error;
+      throw new Error("此会话正由其他 Codex 客户端占用，消息未发送。请在原客户端关闭该会话后重试，或在上一条用户消息上选择「从这里分叉」继续。", { cause: error });
+    }
   }
 
   private validateResearchProfile(profile?: { id: string }) {
@@ -747,6 +768,7 @@ export class CodexSession {
       this.hosted = this.hosted.legacyCodex;
     }
     if (this.hosted && this.catalog) {
+      this.hosted = selectHostedCatalog(this.catalog, this.hosted);
       const registered = this.hosted.tools?.filter(tool => this.catalog!.some(spec => spec.name === `hcode_${tool.name}` && spec.namespace == null)) ?? [];
       const missing = this.hosted.tools?.filter(tool => !registered.includes(tool)) ?? [];
       const limits: string[] = [];

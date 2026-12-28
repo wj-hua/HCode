@@ -20,6 +20,7 @@ import { useActiveCollaboration } from "../collaboration/useCollaborationSession
 import { useUiStore } from "../store/uiStore";
 import { WorkModeMenu } from "./WorkModeMenu";
 import { WORK_MODES, useWorkMode, submissionForMode } from "./workMode";
+import { apiMenuItems, apiModelTrigger } from "./apiModelMenu";
 import { AgentBadge } from "../AgentBadge";
 import { DraftContextBar } from "./DraftContextBar";
 import { UsageIndicator } from "./UsageIndicator";
@@ -91,6 +92,7 @@ function readBase64(file: File): Promise<string> {
 }
 
 const isModelLocked = () => false;
+const agentLabels: Record<AgentKind, string> = { claude: "Claude", codex: "Codex", agy: "AGY", dsh: "Harness", api: "自定义 API" };
 
 function restoreInputFocus(event: Event) {
   event.preventDefault();
@@ -129,6 +131,7 @@ export function Composer({
   const agentStatuses = useAppStore((state) => state.agentStatuses);
   const installed = agentStatuses?.some((status) => status.kind === conversation.agent && status.found);
   const models = useAppStore((state) => state.models[conversation.agent]) ?? AGENTS[conversation.agent].models;
+  const recentApiModels = useAppStore((state) => state.settings.recentApiModels);
   const agentDelegation = useAppStore((state) => state.settings.agentDelegation);
   const isDraft = !conversation.sessionKey && !conversation.sessionId;
   // 已有对比组的会话固定按普通对话发送（由 sendGroup 分发到组内每个 CLI）
@@ -448,7 +451,18 @@ export function Composer({
     }
   }, [text, prediction.suggestion]);
 
-  const canSend = Boolean(text.trim() || images.length > 0 || files.length > 0);
+  const api = conversation.agent === "api";
+  const currentItems = useMemo(() => {
+    if (api) return apiMenuItems(models, isDraft ? undefined : conversation.model);
+    return models.map(item => ({
+      key: item.value || DEFAULT_MODEL_VALUE,
+      value: item.value || DEFAULT_MODEL_VALUE,
+      name: item.label,
+    }));
+  }, [api, conversation.model, isDraft, models]);
+  const selectedItem = currentItems.find(item => item.value === (conversation.model || DEFAULT_MODEL_VALUE));
+  const needsModel = api && !selectedItem;
+  const canSend = !needsModel && Boolean(text.trim() || images.length > 0 || files.length > 0);
 
   const agyAccount = useAgyAccount(conversation.agent === "agy", conversation.sessionId, conversation.runState);
   const showDelegationBadge = Boolean(
@@ -541,35 +555,33 @@ export function Composer({
   const modeInfo =
     agent.permissionModes.find((item) => item.mode === conversation.permissionMode) ?? agent.permissionModes[0]!;
   const modelLabel =
-    models.find((item) => item.value === conversation.model)?.label ??
+    selectedItem?.name ??
     (conversation.agent === "agy" ? agyModelDisplayLabel(models, conversation.model) : undefined) ??
     conversation.model;
   const activeModelLabel =
     conversation.agent === "agy" && conversation.activeModel
       ? (agyModelDisplayLabel(models, conversation.activeModel) ?? conversation.activeModel)
       : conversation.activeModel;
+  const selectedLabel = conversation.model ? modelLabel : activeModelLabel ?? modelLabel;
+  const apiTrigger = api ? apiModelTrigger(selectedItem) : undefined;
   const modelGroups = useMemo<ModelSelectGroup[]>(
     () => (isDraft ? AGENT_KINDS : [conversation.agent]).filter((kind) =>
       agentStatuses?.some((status) => status.kind === kind && status.found),
     ).map((kind) => ({
       key: kind,
       label: AGENTS[kind].name,
-      labelBadge: "CLI",
+      shortLabel: agentLabels[kind],
       icon: <AgentBadge agent={kind} className="size-4.5" />,
       // CLI 可能返回相同模型值（包括默认值），只展示当前 CLI 的模型目录。
-      items: kind === conversation.agent ? models.map((item) => ({
-        key: item.value || DEFAULT_MODEL_VALUE,
-        value: item.value || DEFAULT_MODEL_VALUE,
-        name: item.label,
-      })) : [],
+      items: kind === conversation.agent ? currentItems : [],
     })),
-    [conversation.agent, models, isDraft, agentStatuses],
+    [conversation.agent, currentItems, isDraft, agentStatuses],
   );
   const efforts = modelEfforts(models, conversation.model);
   const effortOption = { id: "thought_level", name: "思考强度", category: "thought_level", type: "select" as const, currentValue: conversation.effort };
   // CLI 默认是独立选择，不把未设置的值误显示成最低档。
   const effortLevels = efforts.length > 0 ? [
-    ...(efforts.length > 1 ? [{ value: "", label: "CLI 默认" }] : []),
+    ...(efforts.length > 1 || api ? [{ value: "", label: api ? "服务默认" : "CLI 默认" }] : []),
     ...efforts.filter(Boolean).map((value) => ({
       value,
       label: getThoughtLevelLabel(intl, undefined, effortOption, { value, name: value }),
@@ -911,6 +923,9 @@ export function Composer({
                 </DropdownMenuTrigger>
               </ControlHintTooltip>
               <DropdownMenuContent side="top" align="start" sideOffset={4} className="w-64" onCloseAutoFocus={restoreInputFocus}>
+                {conversation.agent === "dsh" && conversation.nativePermission && (
+                  <p className="break-all px-2 py-1.5 text-ui-xs text-foreground-subtle">连接时权限 · {conversation.nativePermission}</p>
+                )}
                 <DropdownMenuRadioGroup
                   value={conversation.permissionMode}
                   onValueChange={(mode) => void setPermissionMode(mode)}
@@ -937,7 +952,10 @@ export function Composer({
               {modelGroups.length > 0 ? <ModelConfigSelect
                 composerOptions={{
                   selectedGroupKey: conversation.agent,
-                  providerLabel: "使用的 CLI",
+                  providerLabel: "智能体",
+                  groupedCatalog: api,
+                  recentModels: api ? recentApiModels : undefined,
+                  catalogHint: api && !isDraft ? "当前对话仅限同一提供商。更换提供商请新建对话。" : undefined,
                   modelsLabel: "模型",
                   effortLabel: "思考强度",
                   effortShortcutLabel: "⌃T",
@@ -959,12 +977,14 @@ export function Composer({
                 modelGroups={modelGroups}
                 showProviderLevel={false}
                 normalizedValue={conversation.model || DEFAULT_MODEL_VALUE}
-                triggerLabel={conversation.model ? modelLabel : activeModelLabel ?? modelLabel}
-                showManageModelsAction={false}
+                triggerLabel={apiTrigger?.label ?? selectedLabel}
+                showManageModelsAction={!isRemote && (isDraft || api)}
+                manageModelsLabel="管理模型提供商"
+                onManageModels={() => useAppStore.getState().setSettingsOpen(true, "api")}
                 lockReasonMessage=""
                 isItemLocked={isModelLocked}
                 onValueChange={(value) => void setModel(value === DEFAULT_MODEL_VALUE ? "" : value)}
-                tooltipTitle={intl.formatMessage({ id: "chat.toolbar.model.label" })}
+                tooltipTitle={apiTrigger?.tooltip ?? intl.formatMessage({ id: "chat.toolbar.model.label" })}
                 labelVisibilityClassName="inline-flex"
                 triggerClassName={narrow ? "min-w-0 max-w-full shrink" : undefined}
                 triggerLabelClassName={cn("block min-w-0 text-left [&>span]:max-w-full [&>span>span]:block [&>span>span]:truncate", narrow ? "flex-1" : "max-w-48")}

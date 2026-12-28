@@ -1,6 +1,7 @@
 // 远程操控：普通浏览器里没有 preload，window.hcode 改由 HTTP + SSE 实现。
 // 断线重连后先取活动会话列表，再逐个会话取快照覆盖本地内容；快照 seq 之前的事件丢弃，避免流式文字重复。
 import { ResourceClient, type VisionUploadProgress } from "./remote/sessionClient";
+import { recentApiSelections } from "@hcode/shared/apiChannels";
 import { RESOURCE_READS } from "@hcode/shared/sessionResources";
 import { EVENT_CHANNELS, type EventChannel, type HCodeBridge, type InvokeChannel, type InvokeMap } from "@hcode/shared/ipc";
 import { BLOCK_PATH, DIRECT_BLOCK, HASH_SIZE, type DirectFamily, type DirectCapability, type ExchangeBlock } from "@hcode/shared/directTransfer";
@@ -280,6 +281,9 @@ function mergeLocal(settings: Settings, patch: SettingsPatch): Settings {
     next[key] = value && typeof value === "object" && !Array.isArray(value) && current && typeof current === "object"
       ? { ...current, ...value }
       : value;
+  }
+  if (patch.lastSelectedModels?.api) {
+    next.recentApiModels = recentApiSelections(settings.recentApiModels, patch.lastSelectedModels.api);
   }
   return next as unknown as Settings;
 }

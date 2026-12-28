@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
+import { CALL_AGENT_TOOL } from '../../../shared/agentInvocation.js';
 import { COLLABORATION_SOURCE_TOOL_NAMES } from '../../../shared/collaboration.js';
 import type { AppServerClient } from './appServerClient.js';
 import { codexResearchTools } from './researchTools.js';
@@ -31,6 +32,15 @@ export async function readToolCatalog(client: AppServerClient, threadId: string)
 export function sourceCatalogReason(catalog: readonly { name: string }[]) {
   return COLLABORATION_SOURCE_TOOL_NAMES.every((name) => catalog.some((tool) => tool.name === `hcode_${name}`)) ? undefined : MISSING_SOURCE_TOOLS;
 }
+/** 只用已知的单项参数选择候选版本，随后仍须完整核对描述、批量参数和其他工具。 */
+export function selectHostedCatalog(catalog: readonly CodexToolSpec[], runtime: ResearchRuntime) {
+  if (!runtime.cliOnlyCodex) return runtime;
+  const name = `hcode_${CALL_AGENT_TOOL}`;
+  const actual = catalog.find(tool => tool.name === name && tool.namespace == null);
+  const previous = codexResearchTools(runtime.cliOnlyCodex).find(tool => tool.name === name);
+  return actual && previous && isDeepStrictEqual(actual.inputSchema, previous.inputSchema) ? runtime.cliOnlyCodex : runtime;
+}
+
 /** 参数 schema 和描述也必须匹配，防止旧工具目录被绑定到另一套宿主语义。 */
 export function assertToolCatalog(catalog: readonly z.infer<typeof toolSchema>[], runtime: ResearchRuntime) {
   for (const expected of codexResearchTools(runtime)) {

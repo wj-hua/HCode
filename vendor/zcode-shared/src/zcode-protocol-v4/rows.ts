@@ -77,6 +77,12 @@ export const turnHeaderRowSchema = z.object({
   state: z.enum(["running", "completedSuccess", "completedInterrupted", "failed"]),
   startedAt: timestampSchema,
   endedAt: timestampSchema.optional(),
+  // HCode 自定义 API 和 Harness 共用的进度。仅运行时保留阶段，结束后仍可显示本轮步数和已上报的输出用量。
+  chatProgress: z.object({
+    phase: z.enum(["waiting", "thinking", "preparingTool", "responding"]).optional(),
+    step: z.number().int().positive().optional(),
+    outputTokens: z.number().int().nonnegative().optional(),
+  }).optional(),
   // 权威工时：排除权限等待/用户输入等待/verifier 等待。
   activeMs: z.number().optional(),
   // guide 不切 product turn，但每条 accepted guide 都开启独立视觉工作段。

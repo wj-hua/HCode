@@ -4,7 +4,7 @@ import { performance } from "node:perf_hooks";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatStateEvent } from "../../../shared/types.js";
 
-const transport = vi.hoisted(() => ({ instance: null as EventEmitter | null, requests: [] as string[], params: [] as { method: string; params: Record<string, unknown> }[], turns: 0 }));
+const transport = vi.hoisted(() => ({ instance: null as EventEmitter | null, resumeError: "", requests: [] as string[], params: [] as { method: string; params: Record<string, unknown> }[], turns: 0 }));
 vi.mock("../codex/appServerClient.js", () => ({
   AppServerClient: class extends EventEmitter {
     readonly running = true;
@@ -17,6 +17,7 @@ vi.mock("../codex/appServerClient.js", () => ({
       if (method === "config/read") return { config: { service_tier: "priority" } };
       if (method === "thread/settings/update") return {};
       if (method === "review/start") return { turn: { id: "review-turn" } };
+      if (method === "thread/resume" && transport.resumeError) throw new Error(transport.resumeError);
       if (method === "thread/resume") return { model: "codex" };
       if (method === "turn/start") {
         const id = `turn-${++transport.turns}`;
@@ -54,9 +55,39 @@ const resume = (sessionKey: string) => ({
   permissionMode: "on-request" as const, text: "继续对话",
 });
 
-beforeEach(() => { transport.instance = null; transport.requests = []; transport.params = []; transport.turns = 0; });
+beforeEach(() => { transport.instance = null; transport.resumeError = ""; transport.requests = []; transport.params = []; transport.turns = 0; });
 
 describe("窗口重新连接同一个 Codex 历史线程", () => {
+  it("其他客户端占用时拒绝图文发送，不增加分叉锚点，释放后原线程只发送一次", async () => {
+    const { agent, states } = createAgent();
+    const message = { ...resume("locked"), images: [{ mimeType: "image/png", data: "aW1hZ2U=" }] };
+    try {
+      transport.resumeError = `thread ${THREAD} already has an active writer`;
+      await expect(agent.send(message)).rejects.toThrow(/其他.*从这里分叉/);
+      expect(states.at(-1)).toMatchObject({ state: "error", sessionId: THREAD });
+      expect(agent.liveRows("locked")?.some(row => row.kind === "userInput")).toBe(false);
+      expect(transport.requests).toEqual(["thread/resume"]);
+
+      transport.resumeError = "";
+      await agent.send({ ...message, sessionKey: "retry" });
+      await flushSend();
+      expect(transport.requests).toEqual(["thread/resume", "thread/resume", "turn/start"]);
+      expect(transport.params.at(-1)?.params).toMatchObject({
+        threadId: THREAD, input: [{ type: "text", text: message.text }, { type: "image", url: "data:image/png;base64,aW1hZ2U=" }],
+      });
+      expect(agent.liveRows("retry")?.filter(row => row.kind === "userInput")).toHaveLength(1);
+    } finally { agent.dispose(); }
+  });
+
+  it("其他恢复失败保留原始原因，不误报写入冲突", async () => {
+    const { agent } = createAgent();
+    try {
+      transport.resumeError = "thread not found";
+      await expect(agent.send(resume("missing"))).rejects.toThrow("thread not found");
+      expect(transport.requests).toEqual(["thread/resume"]);
+    } finally { agent.dispose(); }
+  });
+
   it("Fast 和标准速度随请求发送，回到 CLI 默认时恢复配置", async () => {
     const { agent } = createAgent();
     try {

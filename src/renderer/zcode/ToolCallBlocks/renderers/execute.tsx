@@ -269,7 +269,8 @@ export function ExecuteToolCallBlock(context: ToolCallBlockRenderContext) {
   const { intl } = useZCodeIntl();
   const { toolCallNode, isRunning, statusLabel, errorText, isOfficeMode = false } = context;
   const { toolCall } = toolCallNode;
-  const secondaryText = getExecuteSecondaryText(toolCall.input);
+  const commandTitle = toolCall.toolName === "bash" ? toolCall.title : undefined;
+  const secondaryText = commandTitle || getExecuteSecondaryText(toolCall.input);
   const contentParts = getExecuteContentParts(toolCall.input);
   const outputText = extractExecuteResultText(toolCall.output);
   const rawOutputText = isPlainRecord(toolCall.raw)
@@ -291,8 +292,10 @@ export function ExecuteToolCallBlock(context: ToolCallBlockRenderContext) {
   const secondaryTextNode = useMemo(
     // 收起态 command 属于摘要正文，使用 UI sans 与同一行文案保持一致；
     // 展开后的完整命令仍保留 font-mono，便于阅读和复制技术内容。
-    () => <code className="truncate font-sans">{secondaryText}</code>,
-    [secondaryText],
+    () => commandTitle
+      ? <span className="truncate text-foreground/80">{commandTitle}</span>
+      : <code className="truncate font-sans">{secondaryText}</code>,
+    [commandTitle, secondaryText],
   );
   const renderContent = useCallback(
     () => (

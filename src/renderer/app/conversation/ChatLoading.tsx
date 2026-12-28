@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { ToolCallRow, TurnHeaderRow } from "@zcode/shared/zcode-protocol-v4";
 import { formatDuration } from "../format";
 
 // 移植自 ZCode chat-loading：旋转点阵球周期性聚成 HCode 的 "H"。
@@ -161,24 +162,64 @@ export function ChatLoadingOrbs() {
   );
 }
 
-/** 运行中提示：点阵球 + 流光“工作中” + 计时；startedAt 为本轮开始时间，切换会话后计时不重置。 */
-export function ChatLoading({ startedAt }: { startedAt?: number }) {
+type ChatProgress = NonNullable<TurnHeaderRow["chatProgress"]>;
+const phases = {
+  waiting: "等待响应",
+  thinking: "思考中",
+  preparingTool: "准备调用工具",
+  responding: "正在回复",
+};
+
+/** 每个原生步骤可以有多个并行工具。只展示实际步骤和已上报的输出用量。 */
+export function chatMetrics(progress: ChatProgress | undefined, running: boolean) {
+  const parts: string[] = [];
+  if (progress?.step) parts.push(running ? `第 ${progress.step} 步` : `${progress.step} 步`);
+  if (progress?.outputTokens !== undefined) parts.push(`输出 ${progress.outputTokens.toLocaleString("zh-CN")} tokens`);
+  return parts.join(" · ");
+}
+
+/** 旧版 Harness 没有步骤事件，按命令真实结果显示等待，不能据此推断模型在思考。 */
+function progressLabel(progress?: ChatProgress, tool?: string, harnessCommand?: ToolCallRow["status"]) {
+  if (tool === "bash" && harnessCommand === "running") return "正在执行命令";
+  if (tool) return `正在执行 ${tool}`;
+  if (harnessCommand === "success" || harnessCommand === "error") {
+    const result = harnessCommand === "success" ? "命令已完成" : "命令执行失败";
+    if (progress?.phase === "waiting") return result + "，等待模型回复";
+    if (progress?.phase === "thinking") return result + "，正在思考下一步";
+  }
+  return progress?.phase ? phases[progress.phase] : "工作中";
+}
+
+/** 计时依赖本轮开始时间，更新阶段和切换视图均不重置。 */
+export function ChatLoading({ startedAt, progress, tool, harnessCommand }: {
+  startedAt?: number;
+  progress?: ChatProgress;
+  tool?: string;
+  harnessCommand?: ToolCallRow["status"];
+}) {
+  const label = progressLabel(progress, tool, harnessCommand);
+  const metrics = chatMetrics(progress, true);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
   return (
-    <div role="status" aria-label="工作中" data-zcode-chat-loading-animate="true" className="inline-flex w-fit items-center gap-2">
-      <span className="flex size-4 shrink-0 items-center justify-center">
-        <ChatLoadingOrbs />
-      </span>
-      <span className="animated-gradient-text text-ui-base motion-reduce:animate-none!">工作中</span>
-      {startedAt ? (
-        <span aria-hidden="true" className="font-mono text-ui-caption tabular-nums text-foreground-subtle">
-          {formatDuration(Math.max(0, now - startedAt))}
+    <div role="status" aria-label={label} data-zcode-chat-loading-animate="true" className="inline-flex w-fit max-w-full flex-wrap items-center gap-x-2 gap-y-1">
+      <span className="inline-flex min-w-0 max-w-full items-center gap-2">
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          <ChatLoadingOrbs />
         </span>
-      ) : null}
+        <span className="animated-gradient-text min-w-0 truncate text-ui-base motion-reduce:animate-none!" title={tool ? label : undefined}>
+          {label}
+        </span>
+        {startedAt ? (
+          <span aria-hidden="true" className="shrink-0 font-mono text-ui-caption tabular-nums text-foreground-subtle">
+            {formatDuration(Math.max(0, now - startedAt))}
+          </span>
+        ) : null}
+      </span>
+      {metrics && <span className="text-ui-caption tabular-nums text-foreground-subtle">{metrics}</span>}
     </div>
   );
 }

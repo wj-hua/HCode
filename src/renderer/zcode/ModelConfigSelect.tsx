@@ -53,6 +53,9 @@ import {
 } from "@/chat-input-toolbar/ComposerModelMenu.js";
 
 export interface ModelSelectGroupItem {
+  providerId?: string;
+  section?: string;
+  detail?: string;
   key: string;
   value: string;
   name: string;
@@ -75,6 +78,7 @@ export interface ModelSelectGroup {
   key: string;
   label: string;
   labelBadge?: string;
+  shortLabel?: string;
   icon?: ReactNode;
   disabled?: boolean;
   directItems?: boolean;
@@ -252,6 +256,8 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
     pendingLabel && formatTriggerLabel ? formatTriggerLabel(pendingLabel) : pendingLabel;
   const currentTriggerLabel =
     pending && renderedPendingLabel ? renderedPendingLabel : renderedTriggerDisplayLabel;
+  // API 提示已包含完整模型和渠道，内外两层文字都不再触发系统提示。
+  const apiTooltip = Boolean(composerOptions?.groupedCatalog && tooltipTitle);
   const currentTriggerTitle = pending && pendingLabel ? pendingLabel : triggerDisplayLabel;
   const triggerLabelClassName = getModelTriggerLabelClassName({
     labelVisibilityClassName,
@@ -313,11 +319,15 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
       const content = (
         <>
           <span className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
-            <span className="min-w-0 truncate" title={item.name}>
-              {item.name}
+            <span className="min-w-0" title={item.detail ?? item.name}>
+              <span className="block truncate">{item.name}</span>
+              {item.detail && <span className="block truncate font-mono text-ui-xs text-foreground-subtle">{item.detail}</span>}
             </span>
             {item.badgeLabel ? (
-              <span className={MODEL_CONFIG_SELECT_BADGE_CLASS_NAME}>{item.badgeLabel}</span>
+              <span
+                className={cn(MODEL_CONFIG_SELECT_BADGE_CLASS_NAME, item.providerId && "ml-auto max-w-[45%] truncate")}
+                title={item.badgeLabel}
+              >{item.badgeLabel}</span>
             ) : null}
             {item.supportsVisionInput ? <ModelInputCapabilityBadge /> : null}
           </span>
@@ -523,9 +533,10 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
               className={cn("pointer-events-none size-4 shrink-0 text-current", triggerIconClassName)}
               aria-hidden="true"
             />
-            <span className={triggerLabelClassName} title={currentTriggerTitle}>
+            <span className={triggerLabelClassName} title={apiTooltip ? undefined : currentTriggerTitle}>
               <RollingToolbarLabel
                 label={currentTriggerLabel}
+                nativeTitle={!apiTooltip}
                 prefix={pending ? undefined : triggerLabelPrefix}
                 prefixClassName={triggerLabelPrefixClassName}
                 value={pending ? undefined : triggerLabelValue}
@@ -561,7 +572,10 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
           shortcut={guideTooltipOpen ? undefined : shortcutLabel}
           triggerRef={triggerRef}
           open={open ? false : guideTooltipOpen ? true : undefined}
-          className={guideTooltipOpen ? "bg-background py-0.5 pr-0.5 pl-2" : undefined}
+          className={cn(
+            guideTooltipOpen && "bg-background py-0.5 pr-0.5 pl-2",
+            apiTooltip && "[&>span]:min-w-0 [&>span]:[overflow-wrap:anywhere]",
+          )}
         >
           {modelTrigger}
         </ControlHintTooltip>
@@ -572,7 +586,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
         <DropdownMenuContent
           className={cn(
             composerOptions
-              ? "w-72 max-w-[calc(100vw-1.5rem)] overflow-y-hidden [app-region:no-drag] [&>*:not([data-composer-model-list])]:shrink-0"
+              ? "w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto [app-region:no-drag] [&>*:not([data-composer-model-list])]:shrink-0"
               : "w-max min-w-48 max-w-[calc(100vw-2rem)]",
             !composerOptions && !shouldShowProviderLevel && "max-h-72 overflow-y-auto",
           )}

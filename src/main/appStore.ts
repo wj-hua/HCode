@@ -12,6 +12,7 @@ import {
   type Settings,
   type SettingsPatch,
 } from "../shared/types.js";
+import { recentApiSelections } from "../shared/apiChannels.js";
 import { AGENT_KINDS } from "../shared/agents.js";
 import { validateAllowedIp } from "./claudeQuotaIp.js";
 import { sessionPinKey } from "../shared/sessionPins.js";
@@ -72,6 +73,7 @@ function migrateSettings(raw: Record<string, unknown>): Settings {
     shortcuts: pick(raw.shortcuts, DEFAULT_SETTINGS.shortcuts),
     remoteControl: pick(raw.remoteControl, DEFAULT_SETTINGS.remoteControl),
   };
+  settings.recentApiModels = recentApiSelections(raw.recentApiModels, settings.lastSelectedModels.api);
   // 旧版内置语音已移除，沿用用户选择内置语音的意图。
   if (raw.notificationSound === "xiaoyi" || raw.notificationSound === "xiaoxiao") {
     settings.notificationSound = "xiao";
@@ -111,6 +113,9 @@ export function mergeSettings(current: Settings, patch: SettingsPatch): Settings
     defaultModels: mergeDefined(current.defaultModels, defaultModels),
     defaultModelModes: mergeDefined(current.defaultModelModes, defaultModelModes),
     lastSelectedModels: mergeDefined(current.lastSelectedModels, lastSelectedModels),
+    recentApiModels: lastSelectedModels?.api
+      ? recentApiSelections(current.recentApiModels, lastSelectedModels.api)
+      : current.recentApiModels,
     defaultEfforts: mergeDefined(current.defaultEfforts, defaultEfforts),
     remoteControl: mergeDefined(current.remoteControl, remoteControl),
   };

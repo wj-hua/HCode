@@ -61,12 +61,15 @@ it('普通并行能力与强制文件隔离分别报告，旧 Codex 同步入口
     { agent: 'claude', canExecuteParallel: true, canExecuteScopedParallel: true },
     { agent: 'codex', canExecuteParallel: true, canExecuteScopedParallel: false, canReadOnly: false },
     { agent: 'agy', canExecuteParallel: true, canExecuteScopedParallel: false, canReadOnly: false },
+    { agent: 'dsh', canExecuteParallel: true, canExecuteScopedParallel: false, canReadOnly: false },
+    { agent: 'api', canExecuteParallel: true, canExecuteScopedParallel: false, canReadOnly: false },
   ]);
   expect(runtime.instructions).toContain('先逐项调用 call_agent');
   expect(runtime.instructions).not.toContain('占用项目写入锁');
   expect(runtime.legacyCodex!.instructions).not.toContain('await_agent_result');
   expect(await run(runtime.legacyCodex!, 'list_agent_targets', {})).toMatchObject([
     { canExecuteParallel: false, canExecuteScopedParallel: true }, { canExecuteParallel: false }, { canExecuteParallel: false },
+    { agent:'dsh',canExecuteParallel:false }, { agent:'api',canExecuteParallel:false },
   ]);
   await expect(data.batch()).rejects.toThrow('尚未验证只读');
   expect(data.sent).toHaveLength(0);

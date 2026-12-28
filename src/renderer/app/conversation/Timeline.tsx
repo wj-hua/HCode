@@ -40,7 +40,7 @@ import { toast } from "@/components/ui/toast.js";
 import { ActionButton } from "./ActionButton";
 import { GeneratedImage } from "./GeneratedImage";
 import { MessageResponse } from "@/components/ai-elements/message.js";
-import { ChatLoading } from "./ChatLoading";
+import { ChatLoading, chatMetrics } from "./ChatLoading";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning.js";
 import { ToolCallBlock } from "@/ToolCallBlocks.js";
 import { ConversationUserInputBody } from "@/v4/ConversationUserInputBody.js";
@@ -166,6 +166,13 @@ function TurnView({
   const header = turn.header;
   const turnRunning = header?.state === "running" && isLast && running;
   const last = turn.rows.at(-1);
+  const progress = header?.chatProgress;
+  const activeTool = turnRunning && progress
+    ? turn.rows.findLast((row): row is ToolCallRow => row.kind === "toolCall" && row.status === "running")
+    : undefined;
+  // 并行调用仍有任务运行时，以活动工具为准。下一条正文到达后不再沿用上一条命令状态。
+  const harnessCommand = presentation?.agent === "dsh" && last?.kind === "toolCall" && last.toolName === "bash"
+    ? last.status : undefined;
   // 生图自带等待反馈，避免在同一轮底部重复显示通用工作动画。
   const generatingImage = turnRunning && turn.rows.some(row =>
     row.kind === "assistantText" && row.generatedImage && row.state === "streaming");
@@ -192,7 +199,10 @@ function TurnView({
   return (
     <div className="flex flex-col gap-3">
       {unit?.leadingBoundaryRows.map(renderRow)}
-      {unit ? turnWorkSegments(unit).map((segment) => <WorkSegment key={segment.key} segment={segment} work={work} />) : null}
+      {unit ? turnWorkSegments(unit).map((segment, index, segments) => (
+        <WorkSegment key={segment.key} segment={segment} work={work}
+          metrics={index === segments.length - 1 ? chatMetrics(progress, false) : undefined} />
+      )) : null}
       {unit?.assistantTailRows.map(renderRow)}
       {unit?.browserTurnEndRows.map(renderRow)}
       {header && header.state !== "running" ? <TurnChangeSummary rows={turn.rows} /> : null}
@@ -206,7 +216,7 @@ function TurnView({
         <div role="status" className="text-ui-sm text-foreground-subtle">等待外部 Codex 会话更新</div>
       ) : null}
       {showThinking ? (
-        <ChatLoading startedAt={header?.startedAt} />
+        <ChatLoading startedAt={header?.startedAt} progress={progress} tool={activeTool?.toolName} harnessCommand={harnessCommand} />
       ) : null}
     </div>
   );
@@ -236,7 +246,7 @@ function turnWorkSegments(unit: ConversationTurnRenderUnit): ConversationTurnWor
 }
 
 // 照 ZCode ConversationWorkSegmentFlow：完成后把思考、工具和中间正文收进“已工作 N”，最终答复留在外面。
-function WorkSegment({ segment, work }: { segment: ConversationTurnWorkSegment; work: WorkContext }) {
+function WorkSegment({ segment, work, metrics }: { segment: ConversationTurnWorkSegment; work: WorkContext; metrics?: string }) {
   const [historyOpen, setHistoryOpen] = useState(segment.assistantHistoryDefaultOpen);
   useEffect(() => {
     setHistoryOpen(segment.assistantHistoryDefaultOpen);
@@ -246,7 +256,7 @@ function WorkSegment({ segment, work }: { segment: ConversationTurnWorkSegment; 
   const open = pinned || historyOpen || highlighted;
   const status = !work.turnRunning && segment.workStatus && segment.workStatus.state !== "running" ? segment.workStatus : undefined;
   const firstAssistantIndex = segment.flowItems.findIndex((item) => item.kind !== "userInput");
-  const statusHeader = status ? <WorkStatusHeader status={status} failed={work.failed} open={open} collapsible={!pinned} /> : null;
+  const statusHeader = status ? <WorkStatusHeader status={status} metrics={metrics} failed={work.failed} open={open} collapsible={!pinned} /> : null;
 
   return (
     <Collapsible
@@ -278,7 +288,8 @@ function WorkSegment({ segment, work }: { segment: ConversationTurnWorkSegment; 
   );
 }
 
-function WorkStatusHeader({ status, failed, open, collapsible }: {
+function WorkStatusHeader({ status, failed, open, collapsible, metrics }: {
+  metrics?: string;
   status: ConversationTurnWorkStatus;
   failed: boolean;
   open: boolean;
@@ -298,7 +309,7 @@ function WorkStatusHeader({ status, failed, open, collapsible }: {
   return (
     <div className="flex w-full items-center border-b border-border/50 pb-2">
       <Status className="inline-flex max-w-full items-center gap-2 text-left text-ui-base text-foreground-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused">
-        <span className="truncate">{text}</span>
+        <span className="truncate">{text}{metrics && ` · ${metrics}`}</span>
         {collapsible ? (
           <ChevronRightIcon aria-hidden className={cn("size-4 shrink-0 text-foreground-subtlest opacity-70 transition-transform", open && "rotate-90")} />
         ) : null}
@@ -559,7 +570,16 @@ const ToolRow = memo(function ToolRow({ row, presentation, workspacePath }: { ro
   const theme = useUiStore((state) => state.theme);
   const codePreviewSettings = useUiStore((state) => state.codePreviewSettings);
   const detail = useRemoteToolDetails(row);
-  const node = useMemo(() => toolCallRowToLegacyNode(detail.row), [detail.row]);
+  const node = useMemo(() => {
+    const node = toolCallRowToLegacyNode(detail.row);
+    const { input, toolName } = node.toolCall;
+    // 仅给 Harness 命令加用途标题。原始输入仍供展开查看和复制。
+    if (presentation?.agent === "dsh" && toolName === "bash" && input && typeof input === "object"
+      && "description" in input && typeof input.description === "string") {
+      node.toolCall.title = input.description.trim() || undefined;
+    }
+    return node;
+  }, [detail.row, presentation?.agent]);
   const showInvocationLink = Boolean(presentation && isHcodeAgentInvocationTool(row.toolName));
   return (
     <div>
