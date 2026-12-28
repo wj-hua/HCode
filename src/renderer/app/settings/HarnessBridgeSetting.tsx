@@ -97,7 +97,7 @@ export function HarnessBridgeSetting({ status }: { status?: AgentStatus }) {
       </div>
       <PluginAddress />
       {status?.found ? (
-        <p className="text-ui-xs text-foreground-subtle">工具审批由 Harness 处理。高权限会话需要手动允许，HCode 不修改原权限。</p>
+        <p className="text-ui-xs text-foreground-subtle">默认模式用于新建或重新打开的会话。可在输入框单独调整，实际权限和审批由 Harness 管理。</p>
       ) : (
         <div className="space-y-1 text-ui-xs leading-relaxed text-foreground-subtle">
           <p className="text-ui-sm text-foreground">在 Harness 的「插件 → 添加插件」中粘贴地址并安装。重启 Harness 后，点击「重新检测」。</p>

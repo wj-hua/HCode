@@ -15,7 +15,7 @@ macOS 桌面版 AI 编程助手工作台，界面与对话卡片基于 [ZCode](h
 ### DeepSeek Harness 和第三方模型
 
 - **安装桥接插件**。在 HCode 桌面端的「设置 → 模型与 CLI → DeepSeek Harness」点击「复制插件地址」，粘贴到 Harness 的「插件 → 添加插件」并安装。完全退出并重启 Harness，回到 HCode 点击「重新检测」。安装前请阅读[桥接插件的本机访问范围](plugins/hcode-harness/README.md)。
-- **继续原会话**。打开 HCode 的「设置 → 模型与 CLI」，确认已连接的进程 PID。在同一项目下打开原会话即可查看历史、工具结果和任务输出。审批和权限设置由原 Harness 处理。
+- **继续原会话**。打开 HCode 的「设置 → 模型与 CLI」，确认已连接的进程 PID。在同一项目下打开原会话即可查看历史、工具结果和任务输出。默认仅允许向工作区或只读会话发送消息。核对宿主权限后，可在输入框选择「允许高权限会话」，也可在 DeepSeek Harness 设置卡片中设为默认。实际权限和审批由 Harness 管理。
 - **单独配置渠道**。在桌面端打开「设置 → 模型提供商 → 添加模型提供商」，在「接入方式」选择模板自动填入提供商 ID、协议和基础 URL，或手动配置。请先核对服务区域、域名，再填写密钥。切换模板会清空本次输入的密钥和模型。支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini API。远端须用 HTTPS，回环服务可用 HTTP。点击「从模板选择」可离线搜索，点击「获取可用模型」会带密钥查询提供商。勾选后点「更新列表」，也可手填模型 ID。按模型展开「选项」设置上下文窗口、最大输出和思考强度，再保存提供商。
 - **选择模型**。在新对话输入框右下角点击模型名，选择「自定义 API」，只有一家提供商时直接选模型，多家时先选提供商，再选模型。多家提供商或模型超过四个时，可直接搜索提供商、名称或原始模型 ID，也可从「最近使用」选择最近手动选过的三个可用模型。搜索覆盖当前会话可用的全部提供商，清空搜索会返回原列表。未选模型时不能发送。已有对话仅可切换同一提供商的模型。在「模型提供商」中可指定新建 API 对话的默认模型。
 - **模板来源**。HCode 内置从 [pi-ai](https://github.com/earendil-works/pi/tree/main/packages/ai) 生成的[模型目录](src/renderer/app/settings/apiPresets.generated.json)，遵循 [MIT 许可](docs/pi-ai-LICENSE.txt)。使用时无需安装 Harness。目录只提供候选 ID，账户可用性和工具支持以提供商为准。依赖专用鉴权、部署信息或其他协议的服务不在模板内。维护者可运行 `node scripts/sync-api-presets.mjs` 从本机 Harness 随附的 pi-ai 重新生成，也可传入 pi-ai 包根目录。发布前复核端点差异并运行 `pnpm exec vitest run src/main/agents/__tests__/apiPresets.test.ts`。

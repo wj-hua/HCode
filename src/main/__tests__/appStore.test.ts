@@ -44,6 +44,17 @@ describe("AppStore.updateSettings", () => {
     dir = undefined;
   });
 
+  it("Harness 默认保留工作区限制，显式选择高权限后可持久化并切回", () => {
+    dir = mkdtempSync(join(tmpdir(), "hcode-store-"));
+    const store = new AppStore(dir);
+    expect(store.settings.defaultPermissionModes.dsh).toBe("harness");
+    store.updateSettings({ defaultPermissionModes: { dsh: "harness-full" } });
+    const restarted = new AppStore(dir);
+    expect(restarted.settings.defaultPermissionModes).toEqual({ ...DEFAULT_SETTINGS.defaultPermissionModes, dsh: "harness-full" });
+    restarted.updateSettings({ defaultPermissionModes: { dsh: "harness" } });
+    expect(new AppStore(dir).settings.defaultPermissionModes).toEqual(DEFAULT_SETTINGS.defaultPermissionModes);
+  });
+
   it("Claude 额度出口可保存和清空，非法地址不覆盖上次设置", () => {
     dir = mkdtempSync(join(tmpdir(), "hcode-store-"));
     const store = new AppStore(dir);

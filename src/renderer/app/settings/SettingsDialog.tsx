@@ -573,15 +573,15 @@ function AgentSection({ kind }: { kind: AgentKind }) {
             onChange={(val) => void updateSettings({ defaultPermissionModes: { [kind]: val } })}
             className="w-full"
           >
-            {agent.permissionModes.filter(item => kind !== "dsh" || !item.dangerous).map((item) => (
+            {agent.permissionModes.map((item) => (
               <option key={item.mode} value={item.mode}>
                 {item.label} {item.dangerous ? "(⚠️ 放行)" : ""}
               </option>
             ))}
           </StyledSelect>
-          {kind === "api" && (
+          {(kind === "api" || kind === "dsh") && (
             <p className="text-ui-xs text-foreground-subtle" role="status">
-              {agent.permissionModes.find(item => item.mode === settings.defaultPermissionModes.api)?.description}
+              {agent.permissionModes.find(item => item.mode === settings.defaultPermissionModes[kind])?.description}
             </p>
           )}
         </div>

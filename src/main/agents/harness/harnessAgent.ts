@@ -5,12 +5,16 @@ import type { AgentProvider, AgentEvents, AgentSendParams } from "../types.js";
 import type { ChatSteerParams, ChatSteerResult, SessionSummary, AgentStatus } from "../../../shared/types.js";
 import { withFileReferences } from "../fileAttachments.js";
 import { HarnessStream, type Target } from "./stream.js";
-import { HARNESS_OFFLINE as offline } from "../../../shared/agents.js";
+import { AGENTS, HARNESS_OFFLINE as offline } from "../../../shared/agents.js";
 import { HarnessBridge } from "./bridge.js";
 const index = z.array(
   z.object({ id: z.string(), title: z.string(), updatedAt: z.number(), projectPath: z.string(), running: z.boolean() }),
 );
 const receipt = z.object({ accepted: z.literal(true) });
+function checkPermissionMode(mode: string) {
+  if (!AGENTS.dsh.permissionModes.some((option) => option.mode === mode)) throw Error("不支持的 Harness 权限");
+}
+
 function content(params: ChatSteerParams) {
   const text = withFileReferences(params.text, params.files ?? []);
   return [
@@ -66,7 +70,7 @@ export class HarnessAgent implements AgentProvider {
   }
 
   /** 观察已存在的会话，不新增回合，手机/桌面重开同样走完整快照。 */
-  async attach(key: string, target: Target, sending = false) {
+  async attach(key: string, target: Target, options: { defaultPermissionMode: string } | { sending: true }) {
     const current = this.sessions.get(key);
     if (current) {
       if (current.target.projectPath !== target.projectPath || current.target.sessionId !== target.sessionId)
@@ -74,12 +78,17 @@ export class HarnessAgent implements AgentProvider {
       return current;
     }
     const stream = new HarnessStream(target, key, this.events);
+    // 观察首帧会回写输入框权限。仅首次观察应用默认值，发送时由 begin 写入本次选择。
+    if ("defaultPermissionMode" in options) {
+      checkPermissionMode(options.defaultPermissionMode);
+      stream.permissionMode = options.defaultPermissionMode;
+    }
     this.sessions.set(key, stream);
     const remove = () => {
       if (this.sessions.get(key) === stream) this.sessions.delete(key);
     };
     try {
-      await stream.open(this.bridge, true, remove, sending);
+      await stream.open(this.bridge, true, remove, "sending" in options);
       return stream;
     } catch (error) {
       remove();
@@ -89,15 +98,15 @@ export class HarnessAgent implements AgentProvider {
   }
 
   async send(params: AgentSendParams) {
-    if (params.research || params.hosted || !["harness", "harness-full"].includes(params.permissionMode))
-      throw Error("Harness 不支持该执行权限");
+    if (params.research || params.hosted) throw Error("Harness 不支持该执行权限");
+    checkPermissionMode(params.permissionMode);
     const { sessionKey, projectPath, resumeSessionId, model, effort } = params;
     const existing = this.sessions.get(sessionKey);
     const sessionId = resumeSessionId ?? existing?.target.sessionId;
     const target = sessionId
       ? { sessionId }
       : await this.bridge.request({ op: "create", projectPath }, z.object({ sessionId: z.string() }));
-    const stream = await this.attach(sessionKey, { sessionId: target.sessionId, projectPath }, true);
+    const stream = await this.attach(sessionKey, { sessionId: target.sessionId, projectPath }, { sending: true });
     const requestId = randomUUID();
     try {
       await params.onNativeSession?.(target.sessionId);
@@ -155,7 +164,7 @@ export class HarnessAgent implements AgentProvider {
     await this.bridge.request({ op: "kill", ...this.require(key).target, jobId }, z.object({ outcome: z.string() }));
   }
   async setPermissionMode(key: string, mode: string) {
-    if (!["harness", "harness-full"].includes(mode)) throw Error("不支持的 Harness 权限");
+    checkPermissionMode(mode);
     this.require(key).permissionMode = mode;
   }
   async setModel(key: string) {

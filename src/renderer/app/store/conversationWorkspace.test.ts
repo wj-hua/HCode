@@ -139,6 +139,19 @@ describe("不在项目中工作", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it("Harness 草稿沿用默认发送权限，单次切回工作区不修改默认值", async () => {
+    const defaultPermissionModes = { ...DEFAULT_SETTINGS.defaultPermissionModes, dsh: "harness-full" };
+    useAppStore.setState({ settings: { ...useAppStore.getState().settings, defaultPermissionModes } });
+    await useAppStore.getState().workOutsideProject();
+    useAppStore.getState().setDraftAgent("dsh");
+    const draft = useAppStore.getState();
+    expect(draft.conversations[draft.activeViewId!]!.permissionMode).toBe("harness-full");
+    await draft.setPermissionMode("harness");
+    expect(await useAppStore.getState().send("你好")).toBe(true);
+    expect(invoke).toHaveBeenCalledWith("chat:send", expect.objectContaining({ agent: "dsh", permissionMode: "harness" }));
+    expect(useAppStore.getState().settings.defaultPermissionModes.dsh).toBe("harness-full");
+  });
+
   it("历史读取失败保留已有列表并支持重试", async () => {
     const history = [{ agent: "codex" as const, id: "history", projectPath: WORKSPACE, title: "原有对话", createdAt: 1, updatedAt: 2 }];
     useAppStore.setState({ sessions: { [WORKSPACE]: history } });

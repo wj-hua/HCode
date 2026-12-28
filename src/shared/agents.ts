@@ -32,8 +32,8 @@ export const AGENTS: Record<AgentKind, AgentDescriptor> = {
   dsh: {
     kind:"dsh", name:"DeepSeek Harness", command:"dsh", steer:true,
     permissionModes:[
-      {mode:"harness",label:"Harness 工作区",description:"沿用 Harness 的工作区沙箱，审批在 Harness 中处理",icon:"shield"},
-      {mode:"harness-full",label:"允许高权限会话",description:"允许发送到已有高权限环境，不修改 Harness 权限",icon:"danger",dangerous:true}
+      {mode:"harness",label:"Harness 工作区",description:"仅允许向工作区或只读会话发送消息",icon:"shield"},
+      {mode:"harness-full",label:"允许高权限会话",description:"也允许向已有高权限会话发送消息，不修改 Harness 权限",icon:"danger",dangerous:true}
     ],
     models:[{value:"",label:"沿用 Harness 会话模型"}],
   },
