@@ -20,7 +20,14 @@ function ProviderTitle({ group }: { group?: ModelSelectGroup }) {
   );
 }
 
-/** 弹窗向上展开，CLI 放在底部靠近触发器；横排标签一次点击切换，不再经过子菜单。 */
+/** 四项排成两行两列，五项排成前三后二。其余数量显式覆盖单选组默认的纵向排列，避免 basis 变成行高。 */
+function providerLayout(count: number) {
+  if (count === 5) return "grid grid-cols-6 gap-1 [&>*]:col-span-2 [&>*:nth-child(n+4)]:col-span-3";
+  if (count === 4) return "grid grid-cols-2 gap-1";
+  return "flex flex-row flex-wrap gap-1 [&>*]:basis-20";
+}
+
+/** 弹窗向上展开，智能体入口放在底部靠近触发器。 */
 export function ComposerProviderMenu({
   groups,
   group,
@@ -47,7 +54,7 @@ export function ComposerProviderMenu({
         return;
       const target = event.target;
       if (
-        !(target instanceof HTMLElement) ||
+        !(target instanceof HTMLElement) || target instanceof HTMLInputElement ||
         !target.closest("[data-composer-model-menu]")
       )
         return;
@@ -86,7 +93,7 @@ export function ComposerProviderMenu({
       <DropdownMenuRadioGroup
         value={group?.key}
         aria-label={label}
-        className="flex flex-row gap-1"
+        className={providerLayout(groups.length)}
       >
         {groups.map((candidate, index) => (
           <DropdownMenuRadioItem
@@ -101,7 +108,7 @@ export function ComposerProviderMenu({
                   ? `${candidate.label}（${index + 1}）`
                   : candidate.label
             }
-            className="h-8 min-w-0 flex-1 justify-center rounded-lg px-2 text-ui-sm data-[state=checked]:bg-menu-hover/70 data-[state=checked]:font-medium data-disabled:opacity-40 [&>[data-slot=dropdown-menu-radio-item-indicator]]:hidden [&_svg]:size-4.5"
+            className="h-9 min-w-0 grow justify-center gap-1 rounded-lg px-1 text-ui-sm data-[state=checked]:bg-menu-hover/70 data-[state=checked]:font-medium data-disabled:opacity-40 [&>[data-slot=dropdown-menu-radio-item-indicator]]:hidden [&_svg]:size-4"
             data-model-provider-key={candidate.key}
             onSelect={(event) => {
               // 保持菜单打开，切换 CLI 后通常还要接着选模型。
@@ -110,6 +117,7 @@ export function ComposerProviderMenu({
             }}
           >
             {candidate.icon ?? <PackageIcon className="size-4" />}
+            <span className="truncate">{candidate.shortLabel ?? candidate.label}</span>
           </DropdownMenuRadioItem>
         ))}
       </DropdownMenuRadioGroup>

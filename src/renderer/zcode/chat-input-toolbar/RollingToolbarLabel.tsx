@@ -39,12 +39,14 @@ function usePrefersReducedMotion() {
 
 export function RollingToolbarLabel({
   label,
+  nativeTitle = true,
   className,
   prefix,
   prefixClassName,
   value,
 }: {
   label: string;
+  nativeTitle?: boolean;
   className?: string;
   prefix?: string;
   prefixClassName?: string;
@@ -67,7 +69,7 @@ export function RollingToolbarLabel({
         "relative inline-flex h-[1.3em] min-w-0 items-center overflow-hidden leading-[1.25]",
         className,
       )}
-      title={label}
+      title={nativeTitle ? label : undefined}
     >
       {/* 减少动画也保留同一层文字行：模型触发器的截断样式不能落到供应商／模型片段上。 */}
       {reducedMotion ? (

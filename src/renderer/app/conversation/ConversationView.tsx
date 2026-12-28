@@ -145,11 +145,11 @@ export function ConversationView({
         <div className={cn("shrink-0", draftEmpty ? "mx-auto w-full max-w-2xl px-4" : column ? "px-3" : narrow ? "mx-auto w-full max-w-3xl px-3 pb-2" : "mx-auto w-full max-w-3xl px-6 pb-4")}>
           {draftEmpty && agentStatuses !== null && agentStatuses.every((status) => !status.found) ? (
             <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-ui-base">
-              <span>没有找到 claude、codex 或 agy 命令。请先安装，或在设置里指定路径。</span>
+              <span>暂无可用智能体。请在设置中连接 Harness、配置 API 或指定 CLI 路径。</span>
               {!isRemote ? <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true, "agents")}>打开设置并配置</Button> : null}
             </div>
           ) : null}
-          {!conversation.loading && conversation.sessionId ? <NativeSubagents key={`${conversation.agent}:${conversation.projectPath}:${conversation.sessionId}`} agent={conversation.agent} sessionId={conversation.sessionId} projectPath={conversation.projectPath} /> : null}
+          {!conversation.loading && conversation.sessionId && conversation.agent !== "api" && conversation.agent !== "dsh" ? <NativeSubagents key={`${conversation.agent}:${conversation.projectPath}:${conversation.sessionId}`} agent={conversation.agent} sessionId={conversation.sessionId} projectPath={conversation.projectPath} /> : null}
           <TaskListPanel conversation={conversation} />
           <BackgroundTaskPanel conversation={conversation} />
           {conversation.agent === "codex" && !conversation.loading && !conversation.loadError ? <CodexAsyncQuestionPanel conversation={conversation} /> : null}

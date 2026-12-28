@@ -1,0 +1,4 @@
+- insert:
+    - id: hcode-bridge
+      name: dsh-hcode-bridge
+      inject: [typertGateway, sessionController, jobController, jobs, connection, llm]

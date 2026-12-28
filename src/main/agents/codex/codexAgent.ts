@@ -499,9 +499,10 @@ export class CodexAgent implements AgentProvider {
     const skill = match && !["review", "compact"].includes(match[1]!.toLowerCase())
       ? (await this.listSkills(params.projectPath)).find((item) => item.name === match[1])
       : undefined;
+    // 历史会话须先取得写入权，失败通过 chat:send 返回，输入框据此保留图文草稿。
+    const waitForResume = session.needsResumeConfirmation(params.onNativeSession);
     const started = session.send(params.text, params.images, params.files, skill, params.executionTurnId, params.onNativeSession);
-    // 普通消息异步启动；答题框只有收到原生 turn/start 确认才能清除答案。
-    if (readAsyncReply(params.text).length) await started;
+    if (waitForResume || readAsyncReply(params.text).length) await started;
     return { sessionKey: session.key };
   }
 

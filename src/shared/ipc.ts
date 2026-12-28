@@ -110,6 +110,11 @@ export interface InvokeMap {
   "collaboration:recoveryIssues": [[], RecoveryIssue[]];
   "collaboration:repair": [[id: string], CollaborationSnapshot];
   "collaboration:artifact": [[runId: string, versionId: string], { text: string; markdown: string; report: import("./collaboration.js").CollaborationReport }];
+  "harness:pluginPath": [[], string];
+  "harness:observe": [[ref: SessionRef, key: string, complete: boolean], SessionLoadResult];
+  "channels:list": [[], import("./apiChannels.js").ApiChannel[]];
+  "channels:save": [[draft: import("./apiChannels.js").ChannelDraft], import("./apiChannels.js").ApiChannel[]];
+  "channels:discover": [[draft: import("./apiChannels.js").ChannelDraft], string[]];
   "agent:status": [[], AgentStatus[]];
   "agent:models": [[agent: AgentKind], ModelOption[]];
   "agent:commands": [[agent: AgentKind, projectPath: string, sessionKey?: string, sessionId?: string], SlashCommandOption[]];
@@ -277,6 +282,7 @@ export const INVOKE_CHANNELS: readonly InvokeChannel[] = [
   "collaboration:draftCreate", "collaboration:draftList", "collaboration:draftUpdate", "collaboration:draftPrepare", "collaboration:draftConfirm", "collaboration:draftCancel", "collaboration:draftAbandon",
   "collaboration:expertProfiles",
   "collaboration:presentation", "collaboration:adoptionPreview", "collaboration:applyCandidate", "collaboration:recoverAdoption", "collaboration:codeAdmission", "collaboration:candidatePreview", "collaboration:candidateAction", "collaboration:capabilities", "collaboration:start", "collaboration:startExperts", "collaboration:resumeExperts", "collaboration:get", "collaboration:list", "collaboration:cancel", "collaboration:artifact", "collaboration:pause", "collaboration:resume", "collaboration:reply", "collaboration:supplement", "collaboration:takeover", "collaboration:cancelDelivery", "collaboration:recoveryIssues", "collaboration:repair",
+  "harness:pluginPath", "harness:observe", "channels:list", "channels:save", "channels:discover",
   "agent:status",
   "agent:models",
   "agent:commands",

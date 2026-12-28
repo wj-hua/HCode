@@ -585,6 +585,12 @@ export class RemoteControlService {
     if (channel === "chat:snapshot") return this.snapshot(String(args[0] ?? ""));
     if (!checkRemoteInvoke(this.deps.policy, channel, args)) throw new HttpError(403, `远程不能调用：${channel}`);
     const result = await this.deps.invoke(channel, args);
+    if (channel === "harness:observe") {
+      const ref = args[0] as import("../../shared/types.js").SessionRef;
+      const history = result as SessionLoadResult;
+      const page = args[2] === true ? history : remoteHistoryPage(history, ref);
+      return { ...page, rows: this.remoteRows(page.rows, { ref }) };
+    }
     if (channel === "sessions:load") {
       const history = result as SessionLoadResult;
       return { ...history, rows: this.media.mapRows(history.rows, { ref: args[0] as import("../../shared/types.js").SessionRef }) };

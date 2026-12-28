@@ -18,7 +18,7 @@ export async function parallelInvocationFixture() {
   await writeFile(join(project, 'ui.txt'), 'old-ui'); await writeFile(join(project, 'business.txt'), 'old-business');
   const sent: AgentSendParams[] = [], updates: AgentInvocation[] = [], transports: Promise<unknown>[] = [];
   const source: ChatSendParams = { agent: 'claude', sessionKey: randomUUID(), resumeSessionId: 'source-native', projectPath: project, permissionMode: 'bypassPermissions', text: 'Gemini 写 UI，Codex 写业务' };
-  const agents = new AgentRegistry(Object.fromEntries((['claude', 'codex', 'agy'] as const).map(kind => [kind, {
+  const agents = new AgentRegistry(Object.fromEntries((['claude', 'codex', 'agy', 'dsh', 'api'] as const).map(kind => [kind, {
     kind, getStatus: async () => ({ kind, found: true, version: kind === 'agy' ? '1.4.3' : '0.163.0' }),
     listModels: async () => [{ value: kind === 'agy' ? 'gemini-fixture' : 'selected-model', label: 'Fixture' }],
   }])) as Record<AgentKind, AgentProvider>);

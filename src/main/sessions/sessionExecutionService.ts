@@ -62,10 +62,9 @@ export class SessionExecutionService {
     this.subSessionKeys.delete(params.sessionKey);
     const id = randomUUID();
     const abort = new AbortController();
-    const tracked = params.agent === "claude" || params.agent === "codex" || params.agent === "agy";
-    if (tracked) { this.busy.add(params.sessionKey); this.ordinaryTurns.set(id, params.sessionKey); this.ordinaryControllers.set(id, { abort, source: params }); this.trackNative(id, identity); }
+    this.busy.add(params.sessionKey); this.ordinaryTurns.set(id, params.sessionKey); this.ordinaryControllers.set(id, { abort, source: params }); this.trackNative(id, identity);
     try { return await this.dispatch(params, id, undefined, await this.host.ordinaryContinuation?.(params), this.host.ordinaryTools?.(params, id, abort.signal), undefined, await this.host.ordinaryMemory?.(params)); }
-    catch (error) { abort.abort(); this.ordinaryControllers.delete(id); if (tracked) { this.ordinaryTurns.delete(id); this.busy.delete(params.sessionKey); this.releaseNative(id); } throw error; }
+    catch (error) { abort.abort(); this.ordinaryControllers.delete(id); this.ordinaryTurns.delete(id); this.busy.delete(params.sessionKey); this.releaseNative(id); throw error; }
   }
 
   reserve(sessionKey: string, ownerId: string, nativeIdentity = this.sessionIdentities.get(sessionKey)) {

@@ -127,6 +127,7 @@ export interface Conversation {
   unread?: "done" | "error";
   error?: string;
   permissionMode: PermissionMode;
+  nativePermission?: string;
   /** 用户选择的模型（空串 = CLI 默认）。 */
   model: string;
   /** Claude 实际使用的模型 id（来自 init）。 */
@@ -148,6 +149,7 @@ export interface Conversation {
   compareId?: string;
 }
 
+export type SettingsTab = "general" | "agents" | "api" | "memory" | "notifications" | "extensions" | "shortcuts" | "remote";
 export interface AppState {
   ready: boolean;
   settings: Settings;
@@ -175,7 +177,7 @@ export interface AppState {
   settingsOpen: boolean;
   remoteProjectDialogOpen: boolean;
   setRemoteProjectDialogOpen(open: boolean): void;
-  settingsTab: "general" | "agents" | "memory" | "notifications" | "extensions" | "shortcuts" | "remote";
+  settingsTab: SettingsTab;
   fullscreen: boolean;
   /** 编辑重发：待写入某个会话输入框的内容，输入框挂载后取走。 */
   composerPrefill: { viewId: string; append?: boolean; text: string; images: ImageInput[]; files: FileInput[] } | null;
@@ -240,7 +242,7 @@ export interface AppState {
   editMessage(rowId: number): void;
   updateSettings(patch: SettingsPatch): Promise<void>;
   setSidebarCollapsed(collapsed: boolean): void;
-  setSettingsOpen(open: boolean, tab?: "general" | "agents" | "memory" | "notifications" | "extensions" | "shortcuts" | "remote"): void;
+  setSettingsOpen(open: boolean, tab?: SettingsTab): void;
   /** 关闭当前视图；会话记录仍保留在项目列表中。 */
   closeActiveView(): Promise<void>;
   closeView(viewId: string): Promise<boolean>;
@@ -464,7 +466,7 @@ export const useAppStore = create<AppState>((set, get) => {
       return false;
     }
     const sessionKey = conv.sessionKey ?? crypto.randomUUID();
-    const resumeSessionId = conv.sessionKey ? undefined : conv.sessionId;
+    const resumeSessionId = !conv.sessionKey || conv.agent === "dsh" || conv.agent === "api" ? conv.sessionId : undefined;
     const models = get().models[conv.agent] ?? AGENTS[conv.agent].models;
     const selection = resolveModelSelection(conv.agent, models, conv.model, conv.effort);
     const effort = modelEfforts(models, selection.model).includes(selection.effort) ? selection.effort : "";
@@ -617,6 +619,7 @@ export const useAppStore = create<AppState>((set, get) => {
         runStartedAt: event.state === "running" || event.state === "awaitingApproval" || event.backgroundTasks ? attached?.runStartedAt ?? conv.runStartedAt ?? Date.now() : undefined,
         error: event.error,
         permissionMode: event.permissionMode,
+        nativePermission: event.nativePermission,
         ...(event.sessionId ? { sessionId: event.sessionId } : {}),
         ...(event.model ? { activeModel: event.model } : {}),
         ...(liveState.usage ? { usage: liveState.usage } : {}),
@@ -709,12 +712,14 @@ export const useAppStore = create<AppState>((set, get) => {
     }
     const liveModel = live?.activeModel;
     const currentLoad = sessionViews.beginHistoryLoad(viewId);
+    // 先绑定本地身份，再从同一订阅读取历史和实时事件，避免两次快照之间漏掉新回合。
+    const ref = { agent: identity.agent, id: identity.id, projectPath: identity.projectPath };
+    const observeKey = identity.agent === "dsh" && !get().conversations[viewId]?.sessionKey ? crypto.randomUUID() : undefined;
+    if (observeKey) patchConversation(viewId, { sessionKey: observeKey });
     try {
-      const result = await hcode.invoke("sessions:load", {
-        agent: identity.agent,
-        id: identity.id,
-        projectPath: identity.projectPath,
-      }, ...(complete ? [{ complete: true } as const] : []));
+      const result = observeKey
+        ? await hcode.invoke("harness:observe", ref, observeKey, complete)
+        : await hcode.invoke("sessions:load", ref, ...(complete ? [{ complete: true } as const] : []));
       const latest = sessionViews.viewPatch(identity);
       const current = get().conversations[viewId];
       const sessionModel = latest?.activeModel ?? result.model;
@@ -743,6 +748,7 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     } catch (error) {
       if (!currentLoad()) return;
+      if (observeKey && get().conversations[viewId]?.sessionKey === observeKey) patchConversation(viewId, { sessionKey: undefined });
       const latest = sessionViews.viewPatch(identity);
       patchConversation(viewId, { ...latest, loading: false, deferredLoad: false, loadError: latest?.rows ? undefined : errorMessage(error) });
     } finally {

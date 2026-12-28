@@ -12,10 +12,20 @@ export const invocationInputSchema = z.object({
 export const invocationWriteScopeSchema = z.object({ batchId: z.string().uuid(), taskCount: z.number().int().positive().max(INVOCATION_LIMITS.maxParallelTasks).optional(), taskKey: z.string().trim().min(1).max(120),
   allowedPaths: z.array(adoptionPath.refine(path => !/[\*?\[\]]/.test(path), '文件范围不支持通配符')).min(1).max(INVOCATION_LIMITS.maxWritePaths),
 }).strict();
-export const parallelInvocationSchema = z.object({ tasks: z.array(z.object({
-  taskKey: invocationWriteScopeSchema.shape.taskKey, agent: z.enum(INVOCATION_AGENTS), prompt: invocationInputSchema.shape.prompt,
-  model: invocationInputSchema.shape.model, allowedPaths: invocationWriteScopeSchema.shape.allowedPaths,
-}).strict()).min(1).max(INVOCATION_LIMITS.maxParallelTasks).refine(tasks => new Set(tasks.map(task => task.taskKey)).size === tasks.length, '任务键重复') }).strict();
+// 原生线程冻结了单项和批量的目标枚举，两套目录共用其余校验。
+export const CODEX_CLI_TARGETS = ['claude', 'codex', 'agy'] as const;
+export const cliInvocationSchema = invocationInputSchema.extend({ agent: z.enum(CODEX_CLI_TARGETS) });
+
+function parallelSchema(agent: typeof invocationInputSchema.shape.agent | typeof cliInvocationSchema.shape.agent) {
+  const task = z.object({
+    taskKey: invocationWriteScopeSchema.shape.taskKey, agent, prompt: invocationInputSchema.shape.prompt,
+    model: invocationInputSchema.shape.model, allowedPaths: invocationWriteScopeSchema.shape.allowedPaths,
+  }).strict();
+  return z.object({ tasks: z.array(task).min(1).max(INVOCATION_LIMITS.maxParallelTasks)
+    .refine(tasks => new Set(tasks.map(task => task.taskKey)).size === tasks.length, '任务键重复') }).strict();
+}
+export const parallelInvocationSchema = parallelSchema(invocationInputSchema.shape.agent);
+export const cliParallelInvocationSchema = parallelSchema(cliInvocationSchema.shape.agent);
 const sourceSchema = z.object({ agent: z.enum(['claude', 'codex', 'agy']), sessionKey: z.string(), projectPath: z.string(), permissionMode: z.string(), resumeSessionId: z.string().optional(), model: z.string().optional(), effort: z.string().optional(), codexSpeed: z.string().optional() });
 export const invocationSchema = z.object({
   id: z.string().uuid(), seq: z.number().int().positive(), createdAt: z.number(), source: sourceSchema, sourceTurnId: z.string(), input: invocationInputSchema,
@@ -50,6 +60,12 @@ export function inheritedPermissions(source: Pick<ChatSendParams, 'agent' | 'per
 export function invocationPermission(source: ChatSendParams, input: AgentInvocationInput, scoped = false) {
   const permissions = inheritedPermissions(source);
   if (input.mode === 'execute' && !permissions) throw new Error('当前会话处于只读或计划模式，不能委派代码执行');
+  if (input.agent === 'dsh' || input.agent === 'api') {
+    if (scoped || input.mode !== 'execute') throw new Error('Harness 与 API 未接入受限研究或文件隔离');
+    if (input.agent === 'api') return 'chat';
+    if (permissions !== FULL_ACCESS) throw new Error('Harness 的原生工具审批由桌面端管理，仅允许完全放行的主会话委派');
+    return 'harness';
+  }
   if (input.mode === 'execute' && !scoped && permissions) return permissions[input.agent];
   return input.agent === 'codex' ? 'read-only' : 'default';
 }

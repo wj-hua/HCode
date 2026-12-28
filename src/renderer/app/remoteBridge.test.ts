@@ -391,3 +391,11 @@ describe("云直传能力", () => {
     expect(bridge.directFiles).toBeUndefined();
   });
 });
+
+it("远程选模只更新当前网页的最近记录，不写回桌面设置", async () => {
+  fetchMock.mockResolvedValueOnce(response({ recentApiModels: ["first/model"] }));
+  const settings = await bridge.invoke("settings:set", { lastSelectedModels: { api: "second/model" } });
+  expect(settings.recentApiModels).toEqual(["second/model", "first/model"]);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(fetchMock.mock.calls[0]![1].body).channel).toBe("settings:get");
+});

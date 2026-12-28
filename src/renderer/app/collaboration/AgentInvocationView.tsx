@@ -33,6 +33,8 @@ const STATUS_LABELS: Record<AgentInvocation['status'], string> = {
 };
 
 export const AGENT_BADGE_CLASS: Record<InvocationAgent, string> = {
+  dsh: 'bg-blue-500/15 text-blue-700 dark:text-blue-300',
+  api: 'bg-violet-500/15 text-violet-700 dark:text-violet-300',
   codex: 'bg-teal-500/15 text-teal-700 dark:text-teal-300',
   agy: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
   claude: 'bg-orange-500/15 text-orange-700 dark:text-orange-300',

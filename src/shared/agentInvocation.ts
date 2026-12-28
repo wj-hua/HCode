@@ -7,7 +7,7 @@ export const CALL_AGENTS_TOOL = 'call_agents';
 export const AWAIT_AGENT_RESULT = 'await_agent_result';
 export const LIST_AGENT_TARGETS_TOOL = 'list_agent_targets';
 export const LIST_AGENT_INVOCATIONS_TOOL = 'list_agent_invocations';
-export const INVOCATION_AGENTS = ['claude', 'codex', 'agy'] as const;
+export const INVOCATION_AGENTS = ['claude', 'codex', 'agy', 'dsh', 'api'] as const;
 export type InvocationAgent = typeof INVOCATION_AGENTS[number];
 export interface AgentInvocationInput {
   agent: InvocationAgent;

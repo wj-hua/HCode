@@ -1,6 +1,8 @@
 // 各 CLI 的静态描述：名称、权限模式、内置模型选项。主进程与渲染进程共用。
 import type { AgentKind, ModelOption, PermissionMode, QuotaSource } from "./types.js";
 
+export const HARNESS_OFFLINE = "Harness 桥接未连接，请启动已启用 dsh-hcode-bridge 的 Harness";
+
 export interface PermissionModeOption {
   mode: PermissionMode;
   label: string;
@@ -27,6 +29,24 @@ export interface AgentDescriptor {
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 export const AGENTS: Record<AgentKind, AgentDescriptor> = {
+  dsh: {
+    kind:"dsh", name:"DeepSeek Harness", command:"dsh", steer:true,
+    permissionModes:[
+      {mode:"harness",label:"Harness 工作区",description:"沿用 Harness 的工作区沙箱，审批在 Harness 中处理",icon:"shield"},
+      {mode:"harness-full",label:"允许高权限会话",description:"允许发送到已有高权限环境，不修改 Harness 权限",icon:"danger",dangerous:true}
+    ],
+    models:[{value:"",label:"沿用 Harness 会话模型"}],
+  },
+  api: {
+    kind:"api",name:"自定义 API",command:"api",
+    permissionModes: [
+      { mode: "chat", label: "仅对话", description: "仅发送文字和对话历史，不使用本地工具", icon: "readonly" },
+      { mode: "read-only", label: "只读", description: "可查找和读取项目文本，结果发送给所选提供商", icon: "readonly" },
+      { mode: "workspace-write", label: "工作区写入", description: "可读项目文本，写入和删除逐次审批，不执行命令", icon: "edit" },
+      { mode: "full-access", label: "完全放行", description: "不经审批执行本机命令，可访问项目外文件，结果发送给提供商", icon: "danger", dangerous: true },
+    ],
+    models:[],
+  },
   claude: {
     kind: "claude",
     name: "Claude Code",
@@ -107,10 +127,10 @@ export const AGENTS: Record<AgentKind, AgentDescriptor> = {
   },
 };
 
-export const AGENT_KINDS: AgentKind[] = ["claude", "codex", "agy"];
+export const AGENT_KINDS: AgentKind[] = ["claude", "codex", "agy", "dsh", "api"];
 
 /** 额度面板里的排列顺序。 */
-export const QUOTA_SOURCES: QuotaSource[] = [...AGENT_KINDS];
+export const QUOTA_SOURCES: QuotaSource[] = ["claude","codex","agy"];
 
 export function quotaSourceName(source: QuotaSource): string {
   return AGENTS[source].name;

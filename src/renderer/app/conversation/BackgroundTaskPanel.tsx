@@ -82,7 +82,7 @@ export function BackgroundTaskPanel({ conversation }: { conversation: Pick<Conve
           <ChevronRightIcon className="size-3.5 shrink-0 group-open/background-tasks:rotate-90" aria-hidden="true" />
         </summary>
         <ul className="max-h-[min(16rem,30vh)] divide-y divide-border/60 overflow-y-auto overscroll-contain border-t border-border/60 px-3 text-ui-sm">
-          {ordered.map(task => <BackgroundTaskItem key={task.id} task={task} rows={conversation.rows} sessionKey={conversation.sessionKey} canStop={conversation.agent === 'claude'} />)}
+          {ordered.map(task => <BackgroundTaskItem key={task.id} task={task} rows={conversation.rows} sessionKey={conversation.sessionKey} canStop={conversation.agent === 'claude' || conversation.agent === 'dsh'} />)}
         </ul>
       </details>
     </section>

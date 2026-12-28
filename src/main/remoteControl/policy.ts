@@ -44,6 +44,7 @@ const GUARDS: { [C in InvokeChannel]?: Guard<C> } = {
   "git:commitAndSwitch": (context, cwd) => requireProject(context, cwd),
   "git:createBranch": (context, cwd) => requireProject(context, cwd),
   "sessions:list": (context, projectPath) => requireProject(context, projectPath),
+  "harness:observe": (context, ref) => requireProject(context, ref.projectPath),
   "sessions:load": (context, ref) => requireProject(context, ref.projectPath),
   "sessions:search": allow,
   "claude:subagents": (context, _id, projectPath) => requireProject(context, projectPath),

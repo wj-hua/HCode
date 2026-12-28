@@ -17,7 +17,7 @@ export class AgentRegistry {
   private readonly pendingSessions = new Map<string, PendingSession>();
 
   constructor(
-    private readonly providers: Record<AgentKind, AgentProvider>,
+    private readonly providers: Record<Exclude<AgentKind, "dsh" | "api">, AgentProvider> & Partial<Record<"dsh" | "api", AgentProvider>>,
     private readonly onIndexChanged: (projectPaths: string[]) => void = () => {},
   ) {}
 

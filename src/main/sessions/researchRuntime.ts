@@ -31,6 +31,8 @@ export interface HostedRuntime {
   onSteer?(): void;
   /** 旧 Codex 线程的工具描述和参数在创建时冻结，必须按原协议绑定。 */
   legacyCodex?: HostedRuntime;
+  /** 与同步或后台模式独立，只为升级前固定三种 CLI 的线程提供旧目录。 */
+  cliOnlyCodex?: HostedRuntime;
 }
 
 /** 普通回合可组合多项宿主能力；所有能力必须绑定同一个项目。 */
@@ -45,6 +47,7 @@ export function mergeHosted(parts: (HostedRuntime | undefined)[]): HostedRuntime
     root, tools,
     ...(runtimes.some(runtime => runtime.onSteer) ? { onSteer: () => { for (const runtime of runtimes) runtime.onSteer?.(); } } : {}),
     ...(runtimes.some(runtime => runtime.legacyCodex) ? { legacyCodex: mergeHosted(runtimes.map(runtime => runtime.legacyCodex ?? runtime)) } : {}),
+    ...(runtimes.some(runtime => runtime.cliOnlyCodex) ? { cliOnlyCodex: mergeHosted(runtimes.map(runtime => runtime.cliOnlyCodex ?? runtime)) } : {}),
     instructions: runtimes.map(runtime => runtime.instructions).filter(Boolean).join('\n'),
     memoryInstructions: runtimes.map(runtime => runtime.memoryInstructions).filter(Boolean).join('\n'),
   };
