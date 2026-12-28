@@ -1,19 +1,37 @@
 // 侧边栏底部的订阅额度：每个来源一个徽标 + 5 小时 / 每周两条迷你进度条，点开是详细面板。
 // 来源多、放不下时进度条一起缩短（最短 12px），保证每个来源都露出来。
-import type { AgentQuota, QuotaGroup, QuotaWindow } from "@hcode/shared/types";
+import type {
+  AgentQuota,
+  QuotaGroup,
+  QuotaResetCredit,
+  QuotaResetCredits,
+  QuotaWindow,
+} from "@hcode/shared/types";
 import { quotaSourceName } from "@hcode/shared/agents";
-import { AlertCircleIcon, InfoIcon, RefreshCwIcon } from "lucide-react";
+import {
+  AlertCircleIcon,
+  CheckCircle2Icon,
+  InfoIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button.js";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
 import { cn } from "@/components/lib/utils.js";
+import { isRemote } from "../bridge";
 import { AgentBadge } from "../AgentBadge";
-import { formatRelativeTime, formatResetIn } from "../format";
+import { formatExpiry, formatRelativeTime, formatResetIn } from "../format";
 import { useAppStore } from "../store/appStore";
 import { orderedQuotas, useQuotaStore } from "../store/quotaStore";
 
 /** 定时刷新间隔；主进程缓存 3 分钟，未过期时这次请求直接返回缓存。 */
 const POLL_MS = 5 * 60 * 1000;
+
+interface RedeemFeedback {
+  tone: "success" | "info" | "error";
+  text: string;
+}
 
 function remainingPercent(limit: QuotaWindow): number {
   return Math.max(0, Math.floor(100 - limit.usedPercent));
@@ -39,6 +57,11 @@ function headlineWindows(quota: AgentQuota): QuotaWindow[] {
   return result.length ? result : windows.slice(0, 2);
 }
 
+/** 优先挑选最早过期的可用重置卡；后端未给明细时返回 undefined（交由后端自动选卡）。 */
+function nextAvailableCredit(resetCredits: QuotaResetCredits): QuotaResetCredit | undefined {
+  return resetCredits.credits.find((item) => item.status === "available");
+}
+
 function MiniBar({ limit }: { limit: QuotaWindow }) {
   const remaining = remainingPercent(limit);
   return (
@@ -53,8 +76,10 @@ function MiniBar({ limit }: { limit: QuotaWindow }) {
 
 function QuotaChip({ quota }: { quota: AgentQuota }) {
   const windows = quota.status === "ok" ? headlineWindows(quota) : [];
-  const title =
-    windows.map((item) => `${item.label}剩余 ${remainingPercent(item)}%`).join("，") || quota.message || "";
+  const resetCount = quota.status === "ok" ? (quota.resetCredits?.availableCount ?? 0) : 0;
+  const parts = windows.map((item) => `${item.label}剩余 ${remainingPercent(item)}%`);
+  if (resetCount > 0) parts.push(`重置卡 ${resetCount} 张`);
+  const title = parts.join("，") || quota.message || "";
   return (
     <span
       className={cn(
@@ -128,8 +153,141 @@ function GroupBlock({ group, now }: { group: QuotaGroup; now: number }) {
   );
 }
 
-function AgentSection({ quota, now }: { quota: AgentQuota; now: number }) {
+/** 展示可用重置卡并提供内联二次确认后兑换，避免 Popover 内嵌套模态框引发焦点冲突。 */
+function ResetCreditsBlock({
+  quota,
+  resetCredits,
+  now,
+  confirming,
+  redeeming,
+  onRequestConfirm,
+  onCancelConfirm,
+  onConfirmRedeem,
+}: {
+  quota: AgentQuota;
+  resetCredits: QuotaResetCredits;
+  now: number;
+  confirming: boolean;
+  redeeming: boolean;
+  onRequestConfirm: () => void;
+  onCancelConfirm: () => void;
+  onConfirmRedeem: (creditId?: string) => void;
+}) {
+  const nextCredit = nextAvailableCredit(resetCredits);
+  const title = nextCredit?.title || "额度重置卡";
+  const expiryText = nextCredit?.expiresAt ? formatExpiry(nextCredit.expiresAt, now) : undefined;
+  const expiryTitle = nextCredit?.expiresAt ? new Date(nextCredit.expiresAt).toLocaleString() : undefined;
+  const subline = expiryText
+    ? resetCredits.availableCount > 1
+      ? `最早 ${expiryText}`
+      : expiryText
+    : nextCredit?.description || "可立即重置当前订阅限额";
+
+  return (
+    <div className="rounded-lg border border-amber-500/25 bg-amber-500/8 px-2.5 py-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-foreground">
+            <RotateCcwIcon className="size-3 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span className="truncate" title={title}>
+              {title}
+            </span>
+          </div>
+          <p className="mt-0.5 truncate text-[10px] text-foreground-subtle" title={expiryTitle ?? subline}>
+            {subline}
+          </p>
+        </div>
+        {!isRemote && resetCredits.canRedeem && !confirming ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={redeeming}
+            className="h-6 shrink-0 rounded-md border-amber-500/40 bg-background/80 px-2 text-[11px] font-medium text-foreground hover:bg-amber-500/15"
+            onClick={onRequestConfirm}
+          >
+            使用
+          </Button>
+        ) : null}
+      </div>
+
+      {confirming ? (
+        <div className="mt-2 space-y-1.5 border-t border-amber-500/20 pt-1.5">
+          <p className="text-[11px] leading-relaxed text-foreground-subtle">
+            将消耗 1 张{quotaSourceName(quota.agent)}重置卡（{title}
+            {expiryText ? `，${expiryText}` : ""}），立即重置当前限额，操作不可撤销。
+          </p>
+          <div className="flex items-center justify-end gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={redeeming}
+              className="h-6 rounded-md px-2 text-[11px]"
+              onClick={onCancelConfirm}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={redeeming}
+              className="h-6 rounded-md bg-amber-600 px-2 text-[11px] font-medium text-white hover:bg-amber-600/90 dark:bg-amber-500 dark:text-zinc-950 dark:hover:bg-amber-400"
+              onClick={() => onConfirmRedeem(nextCredit?.id)}
+            >
+              {redeeming ? "使用中..." : "确认使用"}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function AgentSection({
+  quota,
+  now,
+  panelOpen,
+}: {
+  quota: AgentQuota;
+  now: number;
+  panelOpen: boolean;
+}) {
+  const redeeming = useQuotaStore((state) => Boolean(state.redeeming[quota.agent]));
+  const redeemResetCredit = useQuotaStore((state) => state.redeemResetCredit);
+  const [confirming, setConfirming] = useState(false);
+  const [feedback, setFeedback] = useState<RedeemFeedback | null>(null);
   const effectiveNow = Math.max(now, quota.updatedAt);
+  const resetCredits = quota.status === "ok" ? quota.resetCredits : undefined;
+  const availableCount = resetCredits?.availableCount ?? 0;
+
+  useEffect(() => {
+    if (!panelOpen) {
+      setConfirming(false);
+      setFeedback(null);
+    }
+  }, [panelOpen]);
+
+  useEffect(() => {
+    if (availableCount === 0) setConfirming(false);
+  }, [availableCount]);
+
+  async function handleConfirmRedeem(creditId?: string) {
+    setFeedback(null);
+    try {
+      const result = await redeemResetCredit(quota.agent, creditId);
+      setConfirming(false);
+      setFeedback({
+        tone: result.outcome === "reset" ? "success" : "info",
+        text: result.quota ? result.message : result.message + "。额度刷新失败，稍后将自动重查。",
+      });
+    } catch (error) {
+      setConfirming(false);
+      const message = error instanceof Error ? error.message : String(error);
+      setFeedback({ tone: "error", text: message || "使用重置卡失败" });
+    }
+  }
+
   return (
     <div className="space-y-1.5 rounded-xl border border-border/60 bg-surface/35 px-2.5 py-2 transition-colors hover:bg-surface/50">
       <div className="flex items-center justify-between gap-1.5">
@@ -150,6 +308,17 @@ function AgentSection({ quota, now }: { quota: AgentQuota; now: number }) {
           <span className="shrink-0 text-[10px] font-medium text-destructive">异常</span>
         ) : quota.status === "unavailable" ? (
           <span className="shrink-0 text-[10px] font-medium text-foreground-subtlest">未配置</span>
+        ) : resetCredits ? (
+          <span
+            className={cn(
+              "shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums",
+              availableCount > 0
+                ? "border-amber-500/35 bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                : "border-border/50 bg-foreground/5 text-foreground-subtlest",
+            )}
+          >
+            重置卡 {availableCount} 张
+          </span>
         ) : null}
       </div>
 
@@ -169,10 +338,50 @@ function AgentSection({ quota, now }: { quota: AgentQuota; now: number }) {
           <span>{quota.message || "当前登录方式无订阅额度"}</span>
         </div>
       ) : (
-        <div className="space-y-1">
-          {quota.groups.map((group, index) => (
-            <GroupBlock key={group.name ?? index} group={group} now={effectiveNow} />
-          ))}
+        <div className="space-y-1.5">
+          <div className="space-y-1">
+            {quota.groups.map((group, index) => (
+              <GroupBlock key={group.name ?? index} group={group} now={effectiveNow} />
+            ))}
+          </div>
+
+          {resetCredits && availableCount > 0 ? (
+            <ResetCreditsBlock
+              quota={quota}
+              resetCredits={resetCredits}
+              now={effectiveNow}
+              confirming={confirming}
+              redeeming={redeeming}
+              onRequestConfirm={() => {
+                setFeedback(null);
+                setConfirming(true);
+              }}
+              onCancelConfirm={() => setConfirming(false)}
+              onConfirmRedeem={(creditId) => void handleConfirmRedeem(creditId)}
+            />
+          ) : null}
+
+          {feedback ? (
+            <div
+              role="status"
+              className={cn(
+                "flex items-start gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] leading-relaxed",
+                feedback.tone === "success" &&
+                  "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+                feedback.tone === "info" && "border-border/50 bg-surface/70 text-foreground-subtle",
+                feedback.tone === "error" && "border-destructive/30 bg-destructive/10 text-destructive",
+              )}
+            >
+              {feedback.tone === "success" ? (
+                <CheckCircle2Icon className="mt-0.5 size-3.5 shrink-0" />
+              ) : feedback.tone === "error" ? (
+                <AlertCircleIcon className="mt-0.5 size-3.5 shrink-0" />
+              ) : (
+                <InfoIcon className="mt-0.5 size-3.5 shrink-0" />
+              )}
+              <span className="break-words">{feedback.text}</span>
+            </div>
+          ) : null}
         </div>
       )}
     </div>
@@ -258,7 +467,7 @@ export function QuotaIndicator() {
         </div>
         <div className="max-h-[75vh] space-y-1.5 overflow-y-auto p-2">
           {list.map((quota) => (
-            <AgentSection key={quota.agent} quota={quota} now={now} />
+            <AgentSection key={quota.agent} quota={quota} now={now} panelOpen={open} />
           ))}
         </div>
       </PopoverContent>

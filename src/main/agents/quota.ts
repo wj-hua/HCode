@@ -1,8 +1,18 @@
 // 各 CLI 的订阅额度（5 小时 / 每周）统一换算成 AgentQuota：
 // - Claude：Agent SDK 的 usage 控制请求（/usage 背后的数据，utilization 0–100，resets_at 为 ISO 时间）
-// - Codex：app-server 的 account/rateLimits/read（usedPercent 0–100，resetsAt 为秒级时间戳，窗口时长看 windowDurationMins）
+// - Codex：app-server 的 account/rateLimits/read（usedPercent 0–100，resetsAt 为秒级时间戳，窗口时长看 windowDurationMins；含 rateLimitResetCredits 重置卡）
 // - Antigravity：`agy -p /quota --output-format json` 的 command.data.groups（remaining_fraction 0–1，reset_time 为 ISO 时间）
-import type { AgentQuota, QuotaGroup, QuotaSource, QuotaWindow, QuotaWindowKind } from "../../shared/types.js";
+import type {
+  AgentQuota,
+  QuotaGroup,
+  QuotaResetCredit,
+  QuotaResetCreditOutcome,
+  QuotaResetCredits,
+  QuotaResetCreditStatus,
+  QuotaSource,
+  QuotaWindow,
+  QuotaWindowKind,
+} from "../../shared/types.js";
 import { isRecord, type JsonRecord } from "./rowProjectorBase.js";
 
 const FIVE_HOURS_MIN = 5 * 60;
@@ -96,6 +106,99 @@ function codexWindows(snapshot: JsonRecord): QuotaWindow[] {
   return sortWindows(windows);
 }
 
+const VALID_RESET_CREDIT_STATUSES = new Set<QuotaResetCreditStatus>([
+  "available",
+  "redeeming",
+  "redeemed",
+  "unknown",
+]);
+
+const VALID_RESET_CREDIT_OUTCOMES = new Set<QuotaResetCreditOutcome>([
+  "reset",
+  "nothingToReset",
+  "noCredit",
+  "alreadyRedeemed",
+]);
+
+function unixSecondsToMs(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value * 1000 : undefined;
+}
+
+function nonEmptyText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
+}
+
+function parseCodexResetCredit(entry: unknown): QuotaResetCredit | null {
+  if (!isRecord(entry)) return null;
+  const id = nonEmptyText(entry.id);
+  if (!id) return null;
+  const rawStatus = entry.status;
+  const status: QuotaResetCreditStatus =
+    typeof rawStatus === "string" && VALID_RESET_CREDIT_STATUSES.has(rawStatus as QuotaResetCreditStatus)
+      ? (rawStatus as QuotaResetCreditStatus)
+      : "unknown";
+  const grantedAt = unixSecondsToMs(entry.grantedAt);
+  const expiresAt = unixSecondsToMs(entry.expiresAt);
+  const title = nonEmptyText(entry.title);
+  const description = nonEmptyText(entry.description);
+  return {
+    id,
+    status,
+    ...(grantedAt !== undefined ? { grantedAt } : {}),
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
+    ...(title ? { title } : {}),
+    ...(description ? { description } : {}),
+  };
+}
+
+/** 解析 Codex account/rateLimits/read 返回的 rateLimitResetCredits；缺少有效数据时返回 undefined。 */
+function parseCodexResetCredits(raw: unknown): QuotaResetCredits | undefined {
+  if (!isRecord(raw)) return undefined;
+  if (typeof raw.availableCount !== "number" || !Number.isFinite(raw.availableCount)) return undefined;
+  const availableCount = Math.max(0, Math.floor(raw.availableCount));
+  const credits = (Array.isArray(raw.credits) ? raw.credits : [])
+    .map(parseCodexResetCredit)
+    .filter((item): item is QuotaResetCredit => item !== null)
+    .sort((a, b) => {
+      // 可用卡排前，同状态按最早过期优先（无过期时间排后）
+      const availableDiff = Number(b.status === "available") - Number(a.status === "available");
+      if (availableDiff !== 0) return availableDiff;
+      if (a.expiresAt === undefined && b.expiresAt === undefined) return 0;
+      if (a.expiresAt === undefined) return 1;
+      if (b.expiresAt === undefined) return -1;
+      return a.expiresAt - b.expiresAt;
+    });
+  return { availableCount, credits, canRedeem: true };
+}
+
+/** 校验 Codex account/rateLimitResetCredit/consume 返回的 outcome；格式异常时抛错避免假成功。 */
+export function codexResetOutcome(response: unknown): QuotaResetCreditOutcome {
+  if (
+    isRecord(response) &&
+    typeof response.outcome === "string" &&
+    VALID_RESET_CREDIT_OUTCOMES.has(response.outcome as QuotaResetCreditOutcome)
+  ) {
+    return response.outcome as QuotaResetCreditOutcome;
+  }
+  throw new Error("account/rateLimitResetCredit/consume 返回格式无法识别");
+}
+
+/** 将重置卡兑换结果映射为用户可见的中文提示。 */
+export function resetCreditOutcomeMessage(outcome: QuotaResetCreditOutcome): string {
+  switch (outcome) {
+    case "reset":
+      return "已使用重置卡，Codex 额度已重置";
+    case "nothingToReset":
+      return "当前额度无需重置，未消耗重置卡";
+    case "noCredit":
+      return "当前没有可用的重置卡";
+    case "alreadyRedeemed":
+      return "该重置卡已被使用";
+  }
+}
+
 /** 参数是 account/rateLimits/read 的返回值（GetAccountRateLimitsResponse）。 */
 export function codexQuota(response: unknown, now = Date.now()): AgentQuota {
   if (!isRecord(response)) return { ...quotaError("codex", "account/rateLimits/read 返回格式无法识别"), updatedAt: now };
@@ -119,7 +222,15 @@ export function codexQuota(response: unknown, now = Date.now()): AgentQuota {
     groups.push({ ...(name ? { name } : {}), windows });
   }
   if (groups.length > 1 && !groups[0]!.name) groups[0] = { name: "Codex", windows: groups[0]!.windows };
-  return { agent: "codex", status: "ok", ...(plan ? { plan } : {}), groups, updatedAt: now };
+  const resetCredits = parseCodexResetCredits(response.rateLimitResetCredits);
+  return {
+    agent: "codex",
+    status: "ok",
+    ...(plan ? { plan } : {}),
+    groups,
+    ...(resetCredits ? { resetCredits } : {}),
+    updatedAt: now,
+  };
 }
 
 // ───────────────────────── Antigravity ─────────────────────────

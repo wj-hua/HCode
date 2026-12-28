@@ -403,6 +403,42 @@ export interface QuotaGroup {
 /** 额度来源：各 CLI。 */
 export type QuotaSource = AgentKind;
 
+/** 单张重置卡状态（对齐 Codex RateLimitResetCreditStatus）。 */
+export type QuotaResetCreditStatus = "available" | "redeeming" | "redeemed" | "unknown";
+
+/** 单张额度重置卡详情。 */
+export interface QuotaResetCredit {
+  id: string;
+  status: QuotaResetCreditStatus;
+  /** 发放时间（毫秒时间戳）。 */
+  grantedAt?: number;
+  /** 过期时间（毫秒时间戳）；缺失表示不过期。 */
+  expiresAt?: number;
+  title?: string;
+  description?: string;
+}
+
+/** 订阅账号下的重置卡汇总。 */
+export interface QuotaResetCredits {
+  /** 当前可用重置卡张数。 */
+  availableCount: number;
+  /** 可用重置卡详情（按最早过期优先排序；后端可能截断或只给数量）。 */
+  credits: QuotaResetCredit[];
+  /** 是否支持通过 HCode 协议直接兑换重置卡。 */
+  canRedeem: boolean;
+}
+
+/** 兑换重置卡的协议结果。 */
+export type QuotaResetCreditOutcome = "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed";
+
+export interface QuotaResetCreditRedeemResult {
+  agent: QuotaSource;
+  outcome: QuotaResetCreditOutcome;
+  message: string;
+  /** 兑换后强制刷新的最新额度快照（刷新失败时可能为空）。 */
+  quota?: AgentQuota;
+}
+
 export interface AgentQuota {
   /** 本次自动查询跳过的原因，已有额度仍保留原时间。 */
   autoRefreshPaused?: string;
@@ -413,6 +449,7 @@ export interface AgentQuota {
   /** 订阅档位，如 max、plus。 */
   plan?: string;
   groups: QuotaGroup[];
+  resetCredits?: QuotaResetCredits;
   updatedAt: number;
 }
 

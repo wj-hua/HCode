@@ -3,6 +3,7 @@ import type {
   AgentKind,
   AgentQuota,
   AgentStatus,
+  QuotaResetCreditOutcome,
   ChatSendParams,
   ChatSteerParams,
   ChatSteerResult,
@@ -55,6 +56,8 @@ export interface AgentProvider {
   listCommands?(projectPath: string, sessionKey?: string, sessionId?: string): Promise<SlashCommandOption[]>;
   /** 订阅额度（5 小时 / 每周）；不支持的 CLI 不实现。 */
   getQuota?(): Promise<AgentQuota>;
+  /** 使用一张重置卡重置订阅限额；仅支持官方兑换协议的 CLI 实现（当前为 Codex）。 */
+  redeemResetCredit?(creditId?: string): Promise<QuotaResetCreditOutcome>;
   /** 全部历史会话（按更新时间倒序）。 */
   listSessions(refresh?: boolean): Promise<SessionSummary[]>;
   /** 已知的会话原始记录文件路径，供全文搜索预筛；未提供时直接读取历史投影。 */
