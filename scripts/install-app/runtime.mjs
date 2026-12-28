@@ -1,4 +1,4 @@
-// 安装运行期边界：跨工作区互斥，以及正式 App 的正常退出；不强制终止进程。
+// 安装运行期边界：跨工作区互斥，以及正式 App 的正常退出和安装后启动；不强制终止进程。
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 
 const executeFile = promisify(execFile);
 const QUIT_TIMEOUT_MS = 15_000;
+const STARTUP_CHECK_MS = 5_000;
 const PROCESS_POLL_MS = 250;
 const QUIT_SCRIPT = "on run argv\ntell application (item 1 of argv) to quit\nend run";
 
@@ -30,23 +31,31 @@ export async function withInstallerLock(cacheDirectory, action) {
   }
 }
 
-async function processes() {
-  const { stdout } = await executeFile("/bin/ps", ["-axo", "pid=,ppid=,comm="]);
+async function processes(execute = executeFile) {
+  const { stdout } = await execute("/bin/ps", ["-axo", "pid=,ppid=,tty=,comm="]);
   return stdout.split("\n").flatMap(line => {
-    const fields = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
-    return fields ? [{ pid: Number(fields[1]), parentPid: Number(fields[2]), executable: fields[3] }] : [];
+    const fields = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/.exec(line);
+    return fields ? [{ pid: Number(fields[1]), parentPid: Number(fields[2]), tty: fields[3], executable: fields[4] }] : [];
   });
 }
 
-/** HCode 退出会结束内置终端和代理；拒绝从其进程树内执行替换，避免安装者中途被杀。 */
-export async function assertExternalInstaller(target) {
-  const byPid = new Map((await processes()).map(record => [record.pid, record]));
+/** 后台服务成功退出后也可能被 launchd 重新拉起，须在交接、构建或拿锁前拦截。
+ * 用控制终端判断，允许终端将输出重定向到日志。无终端的桌面代理只能发起交接。
+ */
+export async function assertInstallerOrigin(target, external, execute = executeFile) {
+  const byPid = new Map((await processes(execute)).map(record => [record.pid, record]));
   let current = byPid.get(process.pid);
-  while (current) {
-    if (current.executable.startsWith(`${target}/Contents/`)) {
-      throw new Error("安装命令正在 HCode 自己的进程树中运行。请在系统终端执行 pnpm install:app，避免退出 HCode 时中断安装。");
+  let desktop = false;
+  const terminal = current && !/^\?+$/.test(current.tty);
+  while (current && current.pid !== 1) {
+    if (!external && current.executable.startsWith(`${target}/Contents/`)) {
+      throw new Error("安装命令正在 HCode 自己的进程树中运行。请用 pnpm install:app --external 交给系统终端执行。");
     }
+    if (current.executable.includes(".app/Contents/MacOS/")) desktop = true;
     current = byPid.get(current.parentPid);
+  }
+  if (!terminal && !(external && desktop)) {
+    throw new Error("拒绝无终端的后台安装。请在独立系统终端执行 pnpm install:app，桌面代理请使用 --external。");
   }
 }
 
@@ -63,5 +72,20 @@ export async function quitInstalledApp(target) {
   while (await isRunning()) {
     if (Date.now() >= deadline) throw new Error("HCode 仍在运行，已停止替换；不会强制结束进程。");
     await setTimeout(PROCESS_POLL_MS);
+  }
+}
+
+/** 替换已提交后复核签名和主进程。启动失败单独报告，不能将已完成的安装误报为已回滚。 */
+export async function relaunchInstalledApp(target, execute = executeFile) {
+  try {
+    await execute("/usr/bin/codesign", ["--verify", "--deep", "--strict", target]);
+    await execute("/usr/bin/open", [target]);
+    await setTimeout(STARTUP_CHECK_MS);
+    const executable = join(target, "Contents", "MacOS", "HCode");
+    const running = (await processes(execute)).find(record => record.executable === executable);
+    if (!running) throw new Error("未检测到 HCode 主进程");
+    return running.pid;
+  } catch (error) {
+    throw new Error("新版已安装，但签名复查或启动确认失败，请查看详细错误。", { cause: error });
   }
 }

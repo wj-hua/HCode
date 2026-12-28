@@ -40,7 +40,7 @@ async function fixture() {
   const backupDirectory = join(root, "backups");
   await fs.mkdir(join(root, "Applications"));
   await makeApp(source, "2.0.0");
-  return { source, target, backupDirectory, bundleId: BUNDLE_ID, version: "2.0.0" };
+  return { source, target, backupDirectory, cacheDirectory: root, buildKey: "build-1", bundleId: BUNDLE_ID, version: "2.0.0" };
 }
 
 describe.skipIf(process.platform !== "darwin")("本机 App 安装", () => {
@@ -94,13 +94,42 @@ describe.skipIf(process.platform !== "darwin")("本机 App 安装", () => {
     expect(await fs.readdir(join(options.target, ".."))).toEqual(["HCode.app"]);
   });
 
+  it("同一次构建重新签名后不退出、不换包、不轮换备份，内容变化仍可安装", async () => {
+    const options = { ...await fixture(), beforeReplace: vi.fn() };
+    await makeApp(options.target, "1.0.0");
+    const first = await installApp(options);
+    await fs.appendFile(join(options.source, "Contents/MacOS/HCode"), "# 模拟再次签名");
+    for (let repeat = 0; repeat < 3; repeat++) {
+      expect(await installApp(options)).toMatchObject({ skipped: true, backup: null });
+    }
+    expect(options.beforeReplace).toHaveBeenCalledOnce();
+    expect(await fs.readdir(options.backupDirectory)).toEqual([first.backup.split("/").at(-1)]);
+    expect(await fs.readFile(join(options.target, "Contents/MacOS/HCode"), "utf8")).not.toContain("再次签名");
+    await fs.writeFile(join(options.source, "Contents/Resources/app.asar"), "新功能");
+    await installApp({ ...options, buildKey: "build-2" });
+    expect(options.beforeReplace).toHaveBeenCalledTimes(2);
+    expect(await fs.readFile(join(options.target, "Contents/Resources/app.asar"), "utf8")).toBe("新功能");
+  });
+
+  it("实际安装包已变更时不能仅凭上次记录跳过", async () => {
+    const options = { ...await fixture(), beforeReplace: vi.fn() };
+    await installApp(options);
+    await fs.writeFile(join(options.target, "Contents/Resources/app.asar"), "不同内容");
+    await installApp(options);
+    expect(options.beforeReplace).toHaveBeenCalledTimes(2);
+    expect(await fs.readFile(join(options.target, "Contents/Resources/app.asar"), "utf8")).toBe("app-2.0.0");
+  });
+
   it("重复安装仅保留最近两份受管 ZIP，不清理其他备份", async () => {
     const options = await fixture();
     await makeApp(options.target, "1.0.0");
     await fs.mkdir(options.backupDirectory);
     await fs.writeFile(join(options.backupDirectory, "manual-backup.zip"), "保留");
     const backups = [];
-    for (let index = 0; index < 3; index++) backups.push((await installApp(options)).backup);
+    for (let index = 0; index < 3; index++) {
+      await fs.writeFile(join(options.source, "Contents/Resources/app.asar"), "app-" + index);
+      backups.push((await installApp({ ...options, buildKey: "build-" + index })).backup);
+    }
     await expect(fs.stat(backups[0])).rejects.toMatchObject({ code: "ENOENT" });
     expect((await fs.readdir(options.backupDirectory)).sort()).toEqual([
       ...backups.slice(1).map(path => path.split("/").at(-1)), "manual-backup.zip",

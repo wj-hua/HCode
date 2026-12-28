@@ -54,10 +54,27 @@ pnpm dev          # 开发模式（Vite HMR + 主进程自动重启）
 pnpm typecheck    # 类型检查
 pnpm test         # 单元测试（vitest）
 pnpm dist         # 打包未签名 DMG 到 release/
-pnpm install:app  # 本机 ARM64 构建、校验并安装到 /Applications/HCode.app
+pnpm install:app --verify-only  # 只验证构建与签名，保留正在运行的应用
 ```
 
-- **本机更新**。首次升级到签名版前，按[本机开发签名](docs/development.md#本机开发签名)选择 Apple Development 证书。请在 HCode 之外的系统终端运行 `pnpm install:app`。仅验证打包时加 `--verify-only`，不会退出正在使用的 HCode。
+### 从 HCode 内更新本机应用
+
+保存工作并确认要安装的工作区后，可让代理执行以下命令，也可在 HCode 内置终端运行。首次安装或更换证书时，先按[本机开发签名](docs/development.md#本机开发签名)配置签名身份。
+
+```bash
+pnpm install:app --external
+```
+
+命令会打开独立的 macOS 系统终端，**用当前工作区的源码构建，包含未提交改动**，不会自动拉取或合并分支。请保持系统终端打开。签名校验和备份完成后，安装器会正常退出 HCode，替换 `/Applications/HCode.app`，再打开新版并检查主进程。正在运行的会话任务可能中断。
+
+- **防止重复安装**。只执行一次上述命令，不要交给 `launchctl submit` 或常驻服务重跑。每个外部任务只能启动一次。构建和已安装文件都与上次记录一致时，跳过退出、备份、替换和重启。
+- **只试跑**。使用 `pnpm install:app --external --verify-only` 验证终端交接、打包和签名，应用会保持运行。
+- **查看结果**。发起命令会打印任务目录。系统终端显示最终结果，目录下的 `exit-code` 为 `0` 表示成功，非零时查看 `install.log`。缺少退出码时还不能确认结果。
+- **备份与恢复**。旧版 ZIP 保存在 `~/Library/Application Support/HCode-install-backups`，成功后保留最近两份。详见[安装流程与故障恢复](docs/development.md#安装流程与故障恢复)。
+- **已在系统终端中**。直接运行 `pnpm install:app`，安装后手动打开应用。加 `--relaunch` 可自动重新打开。
+
+### 其他提示
+
 - **首次打开未签名应用**：如被系统拦截，右键 `HCode.app` →「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/HCode.app`。
 - **开发调试**：`HCODE_CDP_PORT=9229 pnpm dev` 开启远程调试端口；`HCODE_DEBUG=1` 打印 Claude 子进程 stderr。
 
