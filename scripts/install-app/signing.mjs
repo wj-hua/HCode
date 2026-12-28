@@ -1,10 +1,11 @@
 // HCode 本机安装包的 Apple Development 签名。只对新构建生效，不改旧版、钥匙串或系统权限。
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { signAsync } from "@electron/osx-sign";
-import { pathStatus, validateBundle, validateSigningScope } from "./bundle.mjs";
+import { bundleDigest, pathStatus, validateBundle, validateSigningScope } from "./bundle.mjs";
 import { prepareBuildUUID, readBuildUUID } from "./build-uuid.mjs";
 
 const executeFile = promisify(execFile);
@@ -63,6 +64,18 @@ async function signingOptions(buildDirectory) {
   await writeFile(jit, plist("<key>com.apple.security.cs.allow-jit</key><true/>"), { flag: "wx" });
   await writeFile(empty, plist(""), { flag: "wx" });
   return file => ({ timestamp: "none", entitlements: file.endsWith(".app") ? jit : empty });
+}
+
+/** 同一应用重复签名的二进制可能不同。签名前对完整包、证书选择和签名规则取摘要。
+ * 仅保留合并后的摘要，更新签名权限或构建 UUID 规则也会触发新安装。
+ */
+export async function buildFingerprint(app, identity) {
+  const hash = createHash("sha256");
+  hash.update(await bundleDigest(app));
+  hash.update(identity);
+  hash.update(await readFile(new URL(import.meta.url)));
+  hash.update(await readFile(new URL("./build-uuid.mjs", import.meta.url)));
+  return hash.digest("hex");
 }
 
 /** 在安装事务开始前完成用途、构建 UUID、嵌套代码、主程序签名和开发证书的核验。 */
