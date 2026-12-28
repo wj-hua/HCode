@@ -177,9 +177,14 @@ it.skipIf(!existsSync(cli) || !process.env.HCODE_TEST_DSH)(
           expect((await agent.listModels()).some((item) => item.value === "mock/flash")).toBe(true);
           if (id) {
             await expect(agent.loadSession(id, root)).rejects.toThrow("项目不匹配");
-            const observer = await agent.attach("observe", { sessionId: id, projectPath });
+            const target = { sessionId: id, projectPath };
+            await expect(agent.attach("observe", target, { defaultPermissionMode: "unknown" })).rejects.toThrow("不支持的 Harness 权限");
+            const observer = await agent.attach("observe", target, { defaultPermissionMode: "harness-full" });
             const history = observer.snapshot();
-            expect(states.at(-1)).toMatchObject({ state: "idle", sessionKey: "observe" });
+            expect(states.at(-1)).toMatchObject({ state: "idle", sessionKey: "observe", permissionMode: "harness-full" });
+            await agent.setPermissionMode("observe", "harness");
+            const existing = await agent.attach("observe", target, { defaultPermissionMode: "harness-full" });
+            expect(existing.permissionMode).toBe("harness");
             expect(requests).toHaveLength(2);
             expect(history.rows).toContainEqual(foregroundResult);
             agent.closeSession("observe");

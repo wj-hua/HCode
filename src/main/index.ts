@@ -258,7 +258,9 @@ async function bootstrap() {
   handle("harness:pluginPath", () => harnessPluginPath(app.isPackaged ? process.resourcesPath : app.getAppPath()));
   handle("harness:observe", async (ref, key) => {
     if (ref.agent !== "dsh" || !z.uuid().safeParse(key).success || agents.bySessionKey(key)) throw Error("Harness 会话身份无效");
-    const stream = await dsh.attach(key, { sessionId: ref.id, projectPath: ref.projectPath });
+    const stream = await dsh.attach(key, { sessionId: ref.id, projectPath: ref.projectPath }, {
+      defaultPermissionMode: store.settings.defaultPermissionModes.dsh,
+    });
     return stream.snapshot();
   });
   const agents = new AgentRegistry({
