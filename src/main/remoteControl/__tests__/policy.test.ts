@@ -14,6 +14,11 @@ it("远程额度面板不能读取或探测主机出口 IP", () => {
   expect(checkRemoteInvoke(context, "quota:detectIp", [])).toBe(false);
 });
 
+it("远程可以查看额度，但不能消耗重置卡", () => {
+  expect(checkRemoteInvoke(context, "quota:list", [])).toBe(true);
+  expect(checkRemoteInvoke(context, "quota:redeemResetCredit", ["codex", "credit-1"])).toBe(false);
+});
+
 describe("远程权限模式", () => {
   it("允许选择完全放行，也允许从完全放行切回其他模式", () => {
     expect(checkRemoteInvoke(context, "chat:setPermissionMode", ["session", "full-access"])).toBe(true);

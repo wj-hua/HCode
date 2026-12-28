@@ -47,3 +47,22 @@ export function formatResetIn(resetsAt: number, now = Date.now()): string {
   const days = Math.floor(hours / 24);
   return hours % 24 ? `${days} 天 ${hours % 24} 小时后重置` : `${days} 天后重置`;
 }
+
+/** 重置卡有效期提示，如 “2 天 3 小时后过期” 或 “12/31 过期”。 */
+export function formatExpiry(expiresAt: number, now = Date.now()): string {
+  const diff = expiresAt - now;
+  if (diff <= 0) return "已过期";
+  const minutes = Math.max(1, Math.floor(diff / 60_000));
+  if (minutes < 60) return `${minutes} 分钟后过期`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return minutes % 60 ? `${hours} 小时 ${minutes % 60} 分后过期` : `${hours} 小时后过期`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return hours % 24 ? `${days} 天 ${hours % 24} 小时后过期` : `${days} 天后过期`;
+  const date = new Date(expiresAt);
+  const currentYear = new Date(now).getFullYear();
+  const dateLabel =
+    date.getFullYear() === currentYear
+      ? `${date.getMonth() + 1}/${date.getDate()}`
+      : `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
+  return `${dateLabel} 过期`;
+}

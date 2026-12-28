@@ -1,5 +1,6 @@
 import { readAsyncReply } from "../../../shared/codexAsyncQuestions.js";
 // Codex 接入：历史（thread/list、thread/turns/list）+ 实时会话 + 审批，全部通过一个共享的 codex app-server。
+import { randomUUID } from "node:crypto";
 import { watch, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +14,7 @@ import type {
   ModelOption,
   PermissionDecision,
   PermissionMode,
+  QuotaResetCreditOutcome,
   SessionLoadResult,
   SessionSummary,
   SlashCommandOption,
@@ -22,7 +24,7 @@ import type {
   ChatSteerResult,
 } from "../../../shared/types.js";
 import { probeCli } from "../../util/locateCli.js";
-import { codexQuota, quotaError, quotaUnavailable } from "../quota.js";
+import { codexQuota, codexResetOutcome, quotaError, quotaUnavailable } from "../quota.js";
 import { isRecord } from "../rowProjectorBase.js";
 import type { AgentEvents, AgentProvider, AgentSendParams } from "../types.js";
 import { AppServerClient, type ServerRequest } from "./appServerClient.js";
@@ -248,11 +250,29 @@ export class CodexAgent implements AgentProvider {
       const { account } = await this.client.call<{ account: { type?: string } | null }>("account/read", {});
       if (!account) return quotaUnavailable("codex", "codex 尚未登录");
       if (account.type !== "chatgpt") return quotaUnavailable("codex", "当前登录方式没有订阅额度（API key 等）");
-      const result = await this.client.call("account/rateLimits/read", { excludeResetCreditDetails: true });
+      const result = await this.client.call("account/rateLimits/read", { excludeResetCreditDetails: false });
       return codexQuota(result);
     } catch (error) {
       return quotaError("codex", error);
     }
+  }
+
+  /**
+   * 消耗一张 Codex 重置卡立即重置限额；必须由用户明确二次确认后调用。
+   * 每次调用生成独立 UUID 作为 idempotencyKey；未传 creditId 时由后端自动选择下一张可用卡。
+   */
+  async redeemResetCredit(creditId?: string): Promise<QuotaResetCreditOutcome> {
+    const status = await this.getStatus();
+    if (!status.found) throw new Error("未找到 codex 命令");
+    const { account } = await this.client.call<{ account: { type?: string } | null }>("account/read", {});
+    if (!account) throw new Error("codex 尚未登录");
+    if (account.type !== "chatgpt") throw new Error("当前登录方式不支持使用重置卡");
+    const trimmedCreditId = creditId?.trim();
+    const result = await this.client.call("account/rateLimitResetCredit/consume", {
+      idempotencyKey: randomUUID(),
+      ...(trimmedCreditId ? { creditId: trimmedCreditId } : {}),
+    });
+    return codexResetOutcome(result);
   }
 
   // ───────────────────────── 历史 ─────────────────────────

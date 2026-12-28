@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agyQuota, claudeQuota, codexQuota } from "../quota.js";
+import { agyQuota, claudeQuota, codexQuota, codexResetOutcome, resetCreditOutcomeMessage } from "../quota.js";
 
 const NOW = Date.parse("2026-09-24T09:15:00Z");
 
@@ -102,6 +102,93 @@ describe("codexQuota", () => {
       { name: "GPT-5 Spark", windows: [{ kind: "other", label: "1 天", usedPercent: 50 }] },
     ]);
     expect(quota.plan).toBe("pro");
+  });
+
+  it("解析可用重置卡并按可用优先、最早过期排前", () => {
+    const quota = codexQuota(
+      {
+        rateLimits: {
+          limitId: "codex",
+          primary: { usedPercent: 80, windowDurationMins: 300, resetsAt: 1790260000 },
+          planType: "pro",
+        },
+        rateLimitResetCredits: {
+          availableCount: 3,
+          credits: [
+            { id: "never", status: "available", grantedAt: 1790000000, expiresAt: null, title: "长期卡", description: null },
+            { id: "used", status: "redeemed", grantedAt: 1790000000, expiresAt: 1790300000, title: "已用卡" },
+            { id: "soon", status: "available", grantedAt: 1790000000, expiresAt: 1790400000, title: " 限时重置卡 ", description: "重置 5 小时和每周额度" },
+            { id: "later", status: "available", grantedAt: 1790000000, expiresAt: 1790500000, title: "次日卡" },
+            { id: "", status: "available" },
+          ],
+        },
+      },
+      NOW,
+    );
+    expect(quota.resetCredits).toEqual({
+      availableCount: 3,
+      canRedeem: true,
+      credits: [
+        {
+          id: "soon",
+          status: "available",
+          grantedAt: 1790000000_000,
+          expiresAt: 1790400000_000,
+          title: "限时重置卡",
+          description: "重置 5 小时和每周额度",
+        },
+        {
+          id: "later",
+          status: "available",
+          grantedAt: 1790000000_000,
+          expiresAt: 1790500000_000,
+          title: "次日卡",
+        },
+        {
+          id: "never",
+          status: "available",
+          grantedAt: 1790000000_000,
+          title: "长期卡",
+        },
+        {
+          id: "used",
+          status: "redeemed",
+          grantedAt: 1790000000_000,
+          expiresAt: 1790300000_000,
+          title: "已用卡",
+        },
+      ],
+    });
+  });
+
+  it("0 张重置卡时仍保留可识别汇总；缺少字段时不附带 resetCredits", () => {
+    const empty = codexQuota(
+      {
+        rateLimits: { limitId: "codex", primary: { usedPercent: 5, windowDurationMins: 10080, resetsAt: null } },
+        rateLimitResetCredits: { availableCount: 0, credits: [] },
+      },
+      NOW,
+    );
+    expect(empty.resetCredits).toEqual({ availableCount: 0, credits: [], canRedeem: true });
+
+    const missing = codexQuota(
+      {
+        rateLimits: { limitId: "codex", primary: { usedPercent: 5, windowDurationMins: 10080, resetsAt: null } },
+      },
+      NOW,
+    );
+    expect(missing.resetCredits).toBeUndefined();
+  });
+
+  it("校验兑换重置卡结果并对异常返回抛错", () => {
+    expect(codexResetOutcome({ outcome: "reset" })).toBe("reset");
+    expect(codexResetOutcome({ outcome: "nothingToReset" })).toBe("nothingToReset");
+    expect(codexResetOutcome({ outcome: "noCredit" })).toBe("noCredit");
+    expect(codexResetOutcome({ outcome: "alreadyRedeemed" })).toBe("alreadyRedeemed");
+    expect(resetCreditOutcomeMessage("reset")).toContain("已重置");
+    expect(resetCreditOutcomeMessage("nothingToReset")).toContain("未消耗");
+    expect(() => codexResetOutcome({ outcome: "unexpected" })).toThrow();
+    expect(() => codexResetOutcome(null)).toThrow();
   });
 });
 

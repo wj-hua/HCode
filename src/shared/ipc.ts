@@ -5,6 +5,8 @@ import type {
   AgentKind,
   ComputerBattery,
   AgentQuota,
+  QuotaResetCreditRedeemResult,
+  QuotaSource,
   AgentStatus,
   ModelOption,
   ChatRowsEvent,
@@ -126,6 +128,8 @@ export interface InvokeMap {
   /** 各 CLI 的订阅额度；force 时忽略主进程缓存。 */
   "quota:detectIp": [[], string];
   "quota:list": [[force?: boolean], AgentQuota[]];
+  /** 使用一张重置卡立即重置对应 CLI 的限额，并返回最新额度。 */
+  "quota:redeemResetCredit": [[agent: QuotaSource, creditId?: string], QuotaResetCreditRedeemResult];
   "projects:list": [[refresh?: boolean], Project[]];
   "workspace:conversation": [[], string];
   "projects:add": [[], Project | null];
@@ -293,6 +297,7 @@ export const INVOKE_CHANNELS: readonly InvokeChannel[] = [
   "extensions:setSkillEnabled",
   "quota:detectIp",
   "quota:list",
+  "quota:redeemResetCredit",
   "projects:list",
   "workspace:conversation",
   "projects:add",

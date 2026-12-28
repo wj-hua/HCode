@@ -290,6 +290,7 @@ async function bootstrap() {
   handle("extensions:setSkillEnabled", (agent, projectPath, path, name, enabled) => extensions.setSkillEnabled(agent, projectPath, path, name, enabled));
   handle("quota:detectIp", detectExitIp);
   handle("quota:list", (force) => quota!.list(force === true));
+  handle("quota:redeemResetCredit", (agent, creditId) => quota!.redeemResetCredit(agent, creditId));
 
   const groupedSessions = async (refresh = false) => {
     const all = await agents.allSessions(refresh);
