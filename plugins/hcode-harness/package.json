@@ -1,8 +1,8 @@
 {
   "name": "dsh-hcode-bridge",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
-  "files": ["index.mjs", "session.mjs", "streams.mjs", "cordis.patch.yml"],
+  "files": ["index.mjs", "session.mjs", "streams.mjs", "delegation.mjs", "cordis.patch.yml"],
   "type": "module",
   "exports": "./index.mjs",
   "engines": { "dsh": ">=0.2.2-rc.5 <0.3.0 || 0.4.0-rc.1" },

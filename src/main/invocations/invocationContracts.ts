@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { AGENTS } from '../../shared/agents.js';
 import { INVOCATION_AGENTS, INVOCATION_LIMITS } from '../../shared/agentInvocation.js';
 import type { AgentInvocationInput } from '../../shared/agentInvocation.js';
-import type { ChatSendParams } from '../../shared/types.js';
+import { DEFAULT_SETTINGS, type ChatSendParams } from '../../shared/types.js';
 import { adoptionPath } from '../collaboration/adoption/adoptionContracts.js';
 export const invocationInputSchema = z.object({
   agent: z.enum(INVOCATION_AGENTS), prompt: z.string().min(1).max(INVOCATION_LIMITS.maxPromptLength).refine(value => Boolean(value.trim()), '提示词不能为空'),
@@ -26,7 +26,7 @@ function parallelSchema(agent: typeof invocationInputSchema.shape.agent | typeof
 }
 export const parallelInvocationSchema = parallelSchema(invocationInputSchema.shape.agent);
 export const cliParallelInvocationSchema = parallelSchema(cliInvocationSchema.shape.agent);
-const sourceSchema = z.object({ agent: z.enum(['claude', 'codex', 'agy']), sessionKey: z.string(), projectPath: z.string(), permissionMode: z.string(), resumeSessionId: z.string().optional(), model: z.string().optional(), effort: z.string().optional(), codexSpeed: z.string().optional() });
+const sourceSchema = z.object({ agent: z.enum(INVOCATION_AGENTS), sessionKey: z.string(), projectPath: z.string(), permissionMode: z.string(), resumeSessionId: z.string().optional(), model: z.string().optional(), effort: z.string().optional(), codexSpeed: z.string().optional() });
 export const invocationSchema = z.object({
   id: z.string().uuid(), seq: z.number().int().positive(), createdAt: z.number(), source: sourceSchema, sourceTurnId: z.string(), input: invocationInputSchema,
   sessionKey: z.string().uuid(), nativeSessionId: z.string().optional(), status: z.enum(['running', 'stopping', 'succeeded', 'failed', 'cancelled', 'interrupted']),
@@ -48,6 +48,8 @@ export function inheritedPermissions(source: Pick<ChatSendParams, 'agent' | 'per
   }
   switch (permissionMode) {
     case 'plan': case 'read-only': return undefined;
+    // Harness 的高权限选项只允许连接已有环境，不授权其他智能体免审批执行。
+    case 'workspace-write': case 'harness': case 'harness-full':
     case 'default': case 'untrusted': return APPROVAL;
     case 'acceptEdits': case 'accept-edits': return AUTO_EDITS;
     case 'on-request': return WORKSPACE;
@@ -56,15 +58,27 @@ export function inheritedPermissions(source: Pick<ChatSendParams, 'agent' | 'per
   }
 }
 
+export type DelegationDefaults = Pick<typeof DEFAULT_SETTINGS.defaultPermissionModes, 'api' | 'dsh'>;
+
+/** 目标的默认权限是上限。Harness 的原生工具不受 HCode 文件工具约束，仍要求来源完全放行。 */
+export function channelPermission(permissions: ReturnType<typeof inheritedPermissions>, target: 'api' | 'dsh', defaults: DelegationDefaults) {
+  if (!permissions) return undefined;
+  if (target === 'dsh' && permissions !== FULL_ACCESS) return undefined;
+  const mode = defaults[target];
+  if (!AGENTS[target].permissionModes.some(option => option.mode === mode)) throw Error('目标默认权限无效');
+  if (mode === 'full-access' && permissions !== FULL_ACCESS) return 'workspace-write';
+  return mode;
+}
+
 /** 文件范围任务也须有写入授权，但它和严格只读都由宿主工具限制，不能把完全放行传给隔离运行时。 */
-export function invocationPermission(source: ChatSendParams, input: AgentInvocationInput, scoped = false) {
+export function invocationPermission(source: ChatSendParams, input: AgentInvocationInput, scoped = false, defaults: DelegationDefaults = DEFAULT_SETTINGS.defaultPermissionModes) {
   const permissions = inheritedPermissions(source);
   if (input.mode === 'execute' && !permissions) throw new Error('当前会话处于只读或计划模式，不能委派代码执行');
   if (input.agent === 'dsh' || input.agent === 'api') {
     if (scoped || input.mode !== 'execute') throw new Error('Harness 与 API 未接入受限研究或文件隔离');
-    if (input.agent === 'api') return 'chat';
-    if (permissions !== FULL_ACCESS) throw new Error('Harness 的原生工具审批由桌面端管理，仅允许完全放行的主会话委派');
-    return 'harness';
+    const mode = channelPermission(permissions, input.agent, defaults);
+    if (!mode) throw new Error('Harness 的原生工具审批由桌面端管理，仅允许完全放行的主会话委派');
+    return mode;
   }
   if (input.mode === 'execute' && !scoped && permissions) return permissions[input.agent];
   return input.agent === 'codex' ? 'read-only' : 'default';

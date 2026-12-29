@@ -6,6 +6,7 @@ import type { ChatSteerParams, ChatSteerResult, SessionSummary, AgentStatus } fr
 import { withFileReferences } from "../fileAttachments.js";
 import { HarnessStream, type Target } from "./stream.js";
 import { AGENTS, HARNESS_OFFLINE as offline } from "../../../shared/agents.js";
+import { sendDelegatingPrompt } from "./delegation.js";
 import { HarnessBridge } from "./bridge.js";
 const index = z.array(
   z.object({ id: z.string(), title: z.string(), updatedAt: z.number(), projectPath: z.string(), running: z.boolean() }),
@@ -31,10 +32,13 @@ export class HarnessAgent implements AgentProvider {
     private bridge = new HarnessBridge(),
   ) {}
 
+  private ping() {
+    return this.bridge.request({ op: "ping" }, z.object({ version: z.literal(1), pid: z.number(), delegation: z.boolean().optional() }));
+  }
   async getStatus(): Promise<AgentStatus> {
     try {
-      const result = await this.bridge.request({ op: "ping" }, z.object({ version: z.literal(1), pid: z.number() }));
-      return { kind: this.kind, found: true, path: "PID " + result.pid };
+      const result = await this.ping();
+      return { kind: this.kind, found: true, path: "PID " + result.pid, harnessDelegation: result.delegation };
     } catch (error) {
       return { kind: this.kind, found: false, error: (error as Error).message };
     }
@@ -98,9 +102,11 @@ export class HarnessAgent implements AgentProvider {
   }
 
   async send(params: AgentSendParams) {
-    if (params.research || params.hosted) throw Error("Harness 不支持该执行权限");
+    if (params.research || (params.hosted && params.onNativeSession)) throw Error("Harness 不支持该执行权限");
     checkPermissionMode(params.permissionMode);
     const { sessionKey, projectPath, resumeSessionId, model, effort } = params;
+    // 老版本仍可发送普通消息，但不向其传输工具目录。
+    const hosted = params.hosted && (await this.ping()).delegation ? params.hosted : undefined;
     const existing = this.sessions.get(sessionKey);
     const sessionId = resumeSessionId ?? existing?.target.sessionId;
     const target = sessionId
@@ -108,27 +114,26 @@ export class HarnessAgent implements AgentProvider {
       : await this.bridge.request({ op: "create", projectPath }, z.object({ sessionId: z.string() }));
     const stream = await this.attach(sessionKey, { sessionId: target.sessionId, projectPath }, { sending: true });
     const requestId = randomUUID();
+    let signal: AbortSignal;
     try {
       await params.onNativeSession?.(target.sessionId);
-      stream.begin(params, requestId);
+      signal = stream.begin(params, requestId);
     } catch (error) {
       if (!existing) this.closeSession(sessionKey);
       throw error;
     }
     try {
-      await this.bridge.request(
-        {
-          op: "prompt",
-          ...stream.target,
-          requestId,
-          mode: "queue",
-          content: content(params),
-          model,
-          effort,
-          highPrivilege: params.permissionMode === "harness-full",
-        },
-        receipt,
-      );
+      const prompt = {
+        ...stream.target,
+        requestId,
+        mode: "queue",
+        content: content(params),
+        model,
+        effort,
+        highPrivilege: params.permissionMode === "harness-full",
+      };
+      if (hosted) await sendDelegatingPrompt(this.bridge, prompt, hosted, signal, message => stream.delegationLost(message));
+      else await this.bridge.request({ op: "prompt", ...prompt }, receipt);
       return { sessionKey };
     } catch (error) {
       stream.rejected((error as Error).message);
@@ -155,6 +160,7 @@ export class HarnessAgent implements AgentProvider {
       },
       receipt,
     );
+    stream.steered();
     return { delivered: true };
   }
   async interrupt(key: string) {

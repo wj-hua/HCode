@@ -59,7 +59,7 @@ function serve(ctx, socket) {
     };
     const respond = async () => {
       try {
-        const result = await dispatch(ctx, JSON.parse(buffer), emit, control.signal);
+        const result = await dispatch(ctx, JSON.parse(buffer), emit, control.signal, socket);
         emit({ result });
       } catch (error) {
         // 原生错误可能带路径、提示和供应商回包。只回传已知错误码。

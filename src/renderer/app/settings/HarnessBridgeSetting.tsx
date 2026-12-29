@@ -96,6 +96,9 @@ export function HarnessBridgeSetting({ status }: { status?: AgentStatus }) {
         </Button>
       </div>
       <PluginAddress />
+      {status?.found && !status.harnessDelegation && (
+        <p role="status" className="text-ui-xs text-foreground-subtle">当前桥接仅支持接收委派。请更新到随附的桥接插件，重启 Harness 后重新检测。</p>
+      )}
       {status?.found ? (
         <p className="text-ui-xs text-foreground-subtle">默认模式用于新建或重新打开的会话。可在输入框单独调整，实际权限和审批由 Harness 管理。</p>
       ) : (

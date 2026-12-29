@@ -12,7 +12,7 @@ import { SessionExecutionService } from '../../sessions/sessionExecutionService.
 import { InvocationRepository } from '../invocationRepository.js';
 import { AgentInvocationService } from '../agentInvocationService.js';
 
-export async function parallelInvocationFixture() {
+export async function parallelInvocationFixture(defaults = { api: 'chat', dsh: 'harness' }) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'hcode-scoped-invoke-')));
   const project = join(root, 'project'); await mkdir(project);
   await writeFile(join(project, 'ui.txt'), 'old-ui'); await writeFile(join(project, 'business.txt'), 'old-business');
@@ -31,7 +31,7 @@ export async function parallelInvocationFixture() {
     transports.push(handler(input).then(text => execution.acceptOutcome({ sessionKey: input.sessionKey, agent: input.agent, executionTurnId: input.executionTurnId!, nativeSessionId: `native-${input.sessionKey}`, outcome: 'succeeded', text }), error => execution.acceptOutcome({ sessionKey: input.sessionKey, agent: input.agent, executionTurnId: input.executionTurnId!, outcome: 'failed', error: String(error), text: '' })));
     return { sessionKey: input.sessionKey };
   } });
-  const service = new AgentInvocationService(new InvocationRepository(join(root, 'records')), execution, call => updates.push(call), agent => agent === 'agy' ? 'gemini-fixture' : 'selected-model', agents);
+  const service = new AgentInvocationService(new InvocationRepository(join(root, 'records')), execution, call => updates.push(call), agent => agent === 'agy' ? 'gemini-fixture' : 'selected-model', agents, () => defaults);
   const abort = new AbortController();
   const runtime = service.tools(source, 'source-turn', abort.signal);
   const tasks: ParallelInvocationTask[] = [{ taskKey: 'ui', agent: 'agy', prompt: '只实现 UI 文件，业务文件只读', allowedPaths: ['ui.txt'] }, { taskKey: 'business', agent: 'codex', prompt: '只实现业务文件，UI 文件只读', allowedPaths: ['business.txt'] }];

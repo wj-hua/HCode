@@ -1,6 +1,7 @@
 // 将 Harness 会话、任务投影成 HCode 所需的最小数据，不导出宿主请求、凭据和上下文注入。
 import { isAbsolute } from "node:path";
 import { realpathSync } from "node:fs";
+import { delegateTurn } from "./delegation.mjs";
 import { follow } from "./streams.mjs";
 
 function fail(code) {
@@ -18,7 +19,7 @@ async function modelCatalog(invoke, signal) {
 }
 
 /** 不向调用方提供任意 RPC。所有会话操作均核对原生目录与 ID。 */
-export async function dispatch(ctx, input, emit, signal) {
+export async function dispatch(ctx, input, emit, signal, socket) {
   const { op, sessionId, projectPath } = input;
   const peer = ctx.connection.browserPeer;
   const invoke = (method, request, namespace = "session") =>
@@ -30,7 +31,7 @@ export async function dispatch(ctx, input, emit, signal) {
       signal,
     });
   const stream = (namespace, method, request) => ctx.typertGateway.stream({ namespace, method, args: { request }, peer, signal });
-  if (op === "ping") return { version: 1, pid: process.pid };
+  if (op === "ping") return { version: 1, pid: process.pid, delegation: true };
   if (op === "models") {
     const catalog = await modelCatalog(invoke, signal);
     if (!catalog.groups.length && catalog.failures.length) fail("models/unavailable");
@@ -42,7 +43,7 @@ export async function dispatch(ctx, input, emit, signal) {
       })),
     );
   }
-  if (!["list", "create", "watch", "history", "prompt", "cancel", "rename", "kill"].includes(op)) fail("bridge/unsupported");
+  if (!["list", "create", "watch", "history", "prompt", "delegate", "cancel", "rename", "kill"].includes(op)) fail("bridge/unsupported");
   if (op !== "list" && !isAbsolute(projectPath)) fail("session/path");
   if (op === "create") return invoke("create", { cwd: projectPath });
   const { items } = await ctx.typertGateway.invoke({ namespace: "session", method: "list", args: { _request: {} }, peer, signal });
@@ -64,19 +65,31 @@ export async function dispatch(ctx, input, emit, signal) {
     if (ctx.jobs.get(input.jobId, sessionId).owner !== sessionId) fail("job/not-owned");
     return invoke("kill", { sessionId, jobId: input.jobId }, "job");
   }
-  return prompt(ctx, input, invoke, signal);
+  return prompt(ctx, input, invoke, signal, emit, socket);
 }
 
 /** 不修改权限设置。选模只更新当前 Agent，避免原生 selectModel 同时写回全局默认。 */
-async function prompt(ctx, input, invoke, signal) {
+async function prompt(ctx, input, invoke, signal, emit, socket) {
   const { sessionId, model, effort, highPrivilege, requestId, content, mode } = input;
   const state = await invoke("state", { sessionId });
   if (mode === "queue" && (state.running || state.queue?.length || state.pendingInput.length)) fail("session/busy");
   if (mode === "steer" && !state.running) fail("session/idle");
-  const projections = await invoke("projections", { sessionId });
-  const permission = projections.values.permissions?.currentValue;
-  if (!permission || projections.kind !== "sequenced") fail("session/unknown-permission");
-  if (!["workspace-write", "read-only"].includes(permission) && highPrivilege !== true) fail("session/high-privilege");
+  const checkPermission = async () => {
+    const projections = await invoke("projections", { sessionId });
+    const permission = projections.values.permissions?.currentValue;
+    if (!permission || projections.kind !== "sequenced") fail("session/unknown-permission");
+    if (!["workspace-write", "read-only"].includes(permission) && highPrivilege !== true) fail("session/high-privilege");
+    return permission;
+  };
+  await checkPermission();
+  const delegate = input.op === "delegate";
+  if (delegate && mode !== "queue") fail("bridge/unsupported");
+  let agent;
+  if (model || delegate) {
+    const resolved = await ctx.sessionController.resolveAgent(sessionId);
+    if (resolved.error) throw resolved.error;
+    agent = resolved.agent;
+  }
   if (model) {
     const split = model.indexOf("/");
     if (split < 1 || mode !== "queue") fail("models/invalid");
@@ -86,11 +99,11 @@ async function prompt(ctx, input, invoke, signal) {
       ...(effort ? { reasoningEffort: effort } : {}),
     };
     await ctx.llm.resolveCallConfig(selected);
-    const resolved = await ctx.sessionController.resolveAgent(sessionId);
-    if (resolved.error) throw resolved.error;
     signal.throwIfAborted();
-    resolved.agent.model.select(selected);
+    agent.model.select(selected);
   }
   signal.throwIfAborted();
-  return invoke("prompt", { sessionId, requestId, mode, content });
+  const send = () => invoke("prompt", { sessionId, requestId, mode, content });
+  if (delegate) return delegateTurn({ agent, input, socket, signal, emit, checkPermission, send });
+  return send();
 }
