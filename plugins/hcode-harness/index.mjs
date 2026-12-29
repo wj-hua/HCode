@@ -52,7 +52,10 @@ function serve(ctx, socket) {
     socket.setTimeout(0);
     const emit = (value) => {
       if (socket.destroyed || socket.writableLength > 32 * 1024 * 1024) return socket.destroy();
-      socket.write(JSON.stringify(value) + "\n");
+      const packet = JSON.stringify(value) + "\n";
+      // 回放多张图片时等上一条消息写完再读取下一条，避免正常的大图历史触发慢读者断线。
+      if (value.event?.type === "user/message") return new Promise(resolve => socket.write(packet, resolve));
+      socket.write(packet);
     };
     const respond = async () => {
       try {

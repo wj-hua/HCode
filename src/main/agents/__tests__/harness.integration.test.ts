@@ -109,7 +109,7 @@ async function mockModel(root: string) {
               api: "openai-completions",
               baseURL: "http://127.0.0.1:" + address.port + "/v1",
               apiKeyEnv: "MOCK_LOCAL",
-              models: [{ id: "flash", name: "Flash", contextWindow: 128000, maxTokens: 2048, input: ["text"] }],
+              models: [{ id: "flash", name: "Flash", contextWindow: 128000, maxTokens: 2048, input: ["text", "image"] }],
             },
           },
         },
@@ -131,6 +131,15 @@ it.skipIf(!existsSync(cli) || !process.env.HCODE_TEST_DSH)(
     let previousHost: string | undefined;
     try {
       const env = prepareHost(root);
+      const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+      const images = ["first.png", "second.png"].map(name => ({ data: png, mimeType: "image/png", name }));
+      // 宿主入库时可以把 PNG 规范化为 WebP，预览使用实际存储格式。
+      const pictureMessage = expect.objectContaining({
+        kind: "userInput", text: "first",
+        attachments: images.map(image => expect.objectContaining({
+          fileName: image.name, ref: expect.stringMatching(/^data:image\/(png|webp);base64,.+/),
+        })),
+      });
       const foregroundResult = expect.objectContaining({
         kind: "toolCall",
         input: expect.objectContaining({
@@ -187,6 +196,7 @@ it.skipIf(!existsSync(cli) || !process.env.HCODE_TEST_DSH)(
             expect(existing.permissionMode).toBe("harness");
             expect(requests).toHaveLength(2);
             expect(history.rows).toContainEqual(foregroundResult);
+            expect(history.rows).toContainEqual(pictureMessage);
             agent.closeSession("observe");
             expect(history.rows.some((row) => row.kind === "assistantText" && row.text === "first answer")).toBe(true);
           }
@@ -198,6 +208,7 @@ it.skipIf(!existsSync(cli) || !process.env.HCODE_TEST_DSH)(
             resumeSessionId: id,
             permissionMode: "harness",
             text: sessionKey,
+            images: sessionKey === "first" ? images : undefined,
             model: "mock/flash",
           });
           await vi.waitFor(() => expect(events.at(-1)?.sessionKey).toBe(sessionKey), { timeout: 10000 });
@@ -206,6 +217,7 @@ it.skipIf(!existsSync(cli) || !process.env.HCODE_TEST_DSH)(
           if (sessionKey === "first") {
             const rows = agent.liveRows(sessionKey);
             expect(rows).toContainEqual(foregroundResult);
+            expect(rows).toContainEqual(pictureMessage);
             expect(JSON.stringify(rows)).not.toContain("PRIVATE_TEST_MARKER");
             expect([...phases]).toEqual(expect.arrayContaining(["waiting", "thinking", "preparingTool", "responding"]));
             expect(rows?.[0]).toMatchObject({ kind: "turnHeader", chatProgress: { step: 2, outputTokens: 30 } });

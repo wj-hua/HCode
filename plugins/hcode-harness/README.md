@@ -1,6 +1,6 @@
 # HCode 与 DeepSeek Harness 桥接
 
-桥接插件 0.1.2 已在 macOS 的 DeepSeek Harness `0.4.0-rc.1` 隔离 Web 配置中验证，并保留 0.2.2-rc.5 的模型目录接口。插件依赖宿主内部的会话、模型和任务服务，升级后应重新验证。要沿用桌面上的预设、渠道和其他插件，请将桥接装到同一个 desktop 配置中。单独的 web 配置仅用于隔离测试。
+桥接插件 0.1.4 已在 macOS 的 DeepSeek Harness `0.4.0-rc.1` 隔离 Web 配置中验证，并保留 0.2.2-rc.5 的模型目录接口。插件依赖宿主内部的会话、模型和任务服务，升级后应重新验证。要沿用桌面上的预设、渠道和其他插件，请将桥接装到同一个 desktop 配置中。单独的 web 配置仅用于隔离测试。
 
 ## 安装前
 
@@ -19,12 +19,13 @@ mkdir -p release
 
 ```sh
 cli="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
-"$cli" plugin --profile desktop add "$PWD/release/dsh-hcode-bridge-0.1.2.tgz"
+"$cli" plugin --profile desktop add "$PWD/release/dsh-hcode-bridge-0.1.4.tgz"
 ```
 
 ## 使用与限制
 
-- 在相同项目目录下打开已有会话即可观察。HCode 读取用户文字、回复、工具参数和结果、任务状态与最近输出。工具内容可能含敏感数据，开启 HCode 远程操控后，已授权设备也可查看。PID 指运行桥接的宿主进程，任务用原生 Job ID 标识。
+- 在相同项目目录下打开已有会话即可观察。HCode 读取用户文字、图片、回复、工具参数和结果、任务状态与最近输出。工具内容可能含敏感数据，开启 HCode 远程操控后，已授权设备也可查看。PID 指运行桥接的宿主进程，任务用原生 Job ID 标识。
+- 0.1.4 起，用户消息和插话中的图片按原顺序显示。重开会话时从 Harness 附件库恢复，无需重发。缺失、格式不支持、单图超过 20 MiB 或同一条消息图片的 Base64 总量超出 30 MiB 时，无法显示的图片会有提示。只回传用户发送的图片，不读取工具或系统消息中的图片。
 - 桥接 0.1.2 会同步步骤、等待响应、思考、准备调用工具和正文输出状态，不转发推理内容。输出 Token 数以宿主实际回报为准，按请求累计，不估算。未收到思考信号时显示等待。通过 HCode 应用内目录安装的插件，更新 HCode 后需重启 Harness 加载新版本。
 - Harness 0.4 的前台命令结果显示在会话工具卡片中。脱离前台运行的任务显示在后台任务列表中。
 - 模型列表优先读取 `models.catalog`。只有宿主未注册此接口时才尝试旧版 `session.modelCatalog`。查询取消、鉴权失败或渠道错误不会触发旧接口重试。

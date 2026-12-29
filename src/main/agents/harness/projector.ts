@@ -1,7 +1,7 @@
 // 只映射可展示的会话事件。宿主提示、模型请求头和原始重放元数据不进入时间线。
 import { z } from "zod";
 import { ChatProjector } from "../chatProjector.js";
-import { isRecord } from "../rowProjectorBase.js";
+import { imageAttachment, isRecord, MAX_LOCAL_IMAGE_BYTES, type UserAttachment } from "../rowProjectorBase.js";
 import type { ChatUsage } from "../../../shared/types.js";
 import type { TurnResult } from "../../../shared/collaboration.js";
 
@@ -18,6 +18,31 @@ const textOf = (content: unknown) =>
         .map((block) => (block.type === "text" && typeof block.text === "string" ? block.text : ""))
         .join("")
     : "";
+
+const imageBlock = z.object({
+  mediaType: z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]),
+  data: z.base64().min(1).max(Math.ceil(MAX_LOCAL_IMAGE_BYTES / 3) * 4),
+  name: z.string().optional(),
+});
+
+/** 同一条消息可以包含多张图。坏图只标记该附件，不把地址或非图片数据交给渲染层。 */
+function userInput(content: unknown) {
+  const attachments: UserAttachment[] = [];
+  let missing = 0;
+  for (const block of Array.isArray(content) ? content : []) {
+    if (!isRecord(block) || block.type !== "image") continue;
+    const image = imageBlock.safeParse(block);
+    if (!image.success || Buffer.byteLength(image.data.data, "base64") > MAX_LOCAL_IMAGE_BYTES) {
+      missing++;
+      continue;
+    }
+    const { mediaType, data, name } = image.data;
+    attachments.push(imageAttachment(mediaType, data, name));
+  }
+  const body = textOf(content);
+  const text = missing ? [`[${missing} 张图片无法加载]`, body].filter(Boolean).join("\n") : body;
+  return { text, attachments };
+}
 
 /** Harness 实时与回放都可能传入序列化参数。坏帧只影响本条摘要，不回显未解析内容。 */
 function toolInput(value: unknown): Record<string, unknown> {
@@ -77,11 +102,11 @@ export class HarnessProjector extends ChatProjector {
         break;
       case "user/message": {
         if (!isRecord(data.source) || data.source.kind !== "user") break;
-        const text = textOf(data.content);
-        if (this.userSeen) this.appendGuidedInput(text, time);
+        const { text, attachments } = userInput(data.content);
+        if (this.userSeen) this.appendGuidedInput(text, time, undefined, attachments);
         else {
           this.requestId = typeof data.source.rpcId === "string" ? data.source.rpcId : undefined;
-          this.beginUserTurn(text, time);
+          this.beginUserTurn(text, time, undefined, attachments);
           // 原生 step/start 可早于首条用户消息。
           this.updateProgress({ phase: "waiting", step: this.step });
           this.userSeen = true;

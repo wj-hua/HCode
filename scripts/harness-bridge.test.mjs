@@ -86,14 +86,15 @@ it("模型查询已取消时不再调用旧目录", async () => {
 });
 
 /** 模拟宿主 follow 帧，验证白名单投影和重连，禁止向 HCode 透传推理文字及工具参数片段。 */
-async function observeFrames(frames) {
+async function observeFrames(frames, readImage) {
   const control = new AbortController();
   const { signal } = control;
   const output = [];
   const ctx = {
     connection: { browserPeer: {} },
     typertGateway: {
-      invoke: async () => ({ items: [{ sessionId: target.sessionId, cwd: target.projectPath }] }),
+      invoke: async ({ method, args }) => method === "attachment" ? readImage(args.request)
+        : { items: [{ sessionId: target.sessionId, cwd: target.projectPath }] },
       stream: async function* (namespaceRequest) {
         if (namespaceRequest.namespace === "job") {
           await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
@@ -134,4 +135,26 @@ it("重连恢复正在进行的正文，实时阶段只发一次，不泄露内�
     { delta: "正文" }, { phase: "thinking" }, { phase: "preparingTool" }, { outputTokens: 32 },
   ]);
   expect(JSON.stringify(output)).not.toContain("private");
+});
+
+it("历史和实时只解析用户图片引用，缺图不丢消息或泄露宿主元数据", async () => {
+  const image = name => ({ type: "image", attachment: { name, mediaType: "image/png", attachmentId: "private-" + name, bytes: 8 } });
+  const event = (kind, content) => ({ type: "user/message", time: 1, data: { source: { kind }, content } });
+  const readImage = vi.fn(async ({ attachment }) => {
+    if (attachment.name === "missing") throw Object.assign(Error("private-path"), { code: "session/attachment-invalid" });
+    return { attachment, data: "iVBORw0KGgo=" };
+  });
+  const result = await observeFrames([
+    { type: "snapshot", projections: { values: {} }, cursor: 2, hasMore: false, records: [
+      { event: event("system", [image("hidden")]) },
+      { event: event("user", [image("first")]) },
+    ] },
+    { type: "event", event: event("user", [{ type: "text", text: "测试" }, image("missing"), image("second")]) },
+    { type: "event", event: { type: "assistant/message", time: 2, data: { message: { content: [image("hidden")] } } } },
+  ], readImage);
+  expect(readImage).toHaveBeenCalledTimes(3);
+  expect(readImage).toHaveBeenCalledWith({ sessionId: target.sessionId, attachment: image("first").attachment });
+  expect(result[0].event.data.content).toEqual([{ type: "image", name: "first", mediaType: "image/png", data: "iVBORw0KGgo=" }]);
+  expect(result[2].event.data.content).toMatchObject([{ text: "测试" }, { type: "image", unavailable: true }, { type: "image", name: "second" }]);
+  expect(JSON.stringify(result)).not.toMatch(/private|hidden/);
 });

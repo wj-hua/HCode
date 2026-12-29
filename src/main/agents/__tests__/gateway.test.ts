@@ -33,3 +33,20 @@ it("历史和实时共用行，屏蔽宿主注入并保留失败终态", () => {
   expect(JSON.stringify(rows.snapshot())).not.toContain("hidden");
   expect(rows.snapshot()[0]).toMatchObject({ state: "failed" });
 });
+
+it("Harness 图片按消息原序显示，纯图插话保留附件，损坏内容给出提示", () => {
+  const rows = new HarnessProjector();
+  const send = (content: unknown[]) => rows.consume({ type: "user/message", time: 2, data: { source: { kind: "user" }, content } });
+  const png = { type: "image", mediaType: "image/png", data: "iVBORw0KGgo=" };
+  rows.consume({ type: "turn/start", time: 1, data: {} });
+  send([{ type: "text", text: "下一步报纸收集" }, { ...png, name: "1.png" }, { ...png, name: "2.png" }]);
+  send([png]);
+  send([{ type: "image", unavailable: true }, { ...png, mediaType: "text/html" }, { ...png, data: "invalid!" }]);
+  const messages = rows.snapshot().filter(row => row.kind === "userInput");
+  expect(messages[0]).toMatchObject({ text: "下一步报纸收集", attachments: [
+    { fileName: "1.png", ref: "data:image/png;base64,iVBORw0KGgo=" }, { fileName: "2.png" },
+  ] });
+  expect(messages[1]).toMatchObject({ guided: true, text: "", attachments: [{ mime: "image/png", fileName: "图片" }] });
+  expect(messages[2]?.text).toContain("图片无法加载");
+  expect(messages[2]?.attachments).toBeUndefined();
+});
