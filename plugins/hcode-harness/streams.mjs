@@ -1,11 +1,43 @@
 // 先订阅后翻页，使用同一个截止序号避免首次加载期间漏掉新事件。
-function publish(event, emit) {
+// 套接字每帧上限为 32 MiB。给文字和事件字段留出空间，按消息顺序逐张读取，避免并发堆积原图。
+const IMAGE_BUDGET = 30 * 1024 * 1024;
+const unavailable = { type: "image", unavailable: true };
+
+/** 只使用原生用户消息里已入库的引用。附件缺失时保留其余内容，不转发宿主错误和存储地址。 */
+async function userContent(content, sessionId, invoke) {
+  const blocks = [];
+  let remaining = IMAGE_BUDGET;
+  for (const block of content) {
+    if (block.type === "text") blocks.push({ type: "text", text: block.text });
+    if (block.type !== "image") continue;
+    const { attachment } = block;
+    if (!attachment || Math.ceil(attachment.bytes / 3) * 4 > remaining) {
+      blocks.push(unavailable);
+      continue;
+    }
+    try {
+      const stored = await invoke("attachment", { sessionId, attachment });
+      if (stored.attachment.attachmentId !== attachment.attachmentId || stored.data.length > remaining) {
+        blocks.push(unavailable);
+        continue;
+      }
+      remaining -= stored.data.length;
+      blocks.push({ type: "image", name: attachment.name, mediaType: stored.attachment.mediaType, data: stored.data });
+    } catch (error) {
+      if (!["session/attachment-invalid", "gateway/invocation-unavailable", "gateway/internal"].includes(error?.code)) throw error;
+      blocks.push(unavailable);
+    }
+  }
+  return blocks;
+}
+
+async function publish(event, emit, sessionId, invoke) {
   const { type, time, data } = event;
   let visible;
   switch (type) {
     case "user/message":
       if (data.source.kind !== "user") return;
-      visible = { source: { kind: "user", rpcId: data.source.rpcId }, content: textBlocks(data.content) };
+      visible = { source: { kind: "user", rpcId: data.source.rpcId }, content: await userContent(data.content, sessionId, invoke) };
       break;
     case "assistant/message":
     case "assistant/attempt":
@@ -34,7 +66,7 @@ function publish(event, emit) {
     default:
       return;
   }
-  emit({ event: { type, time, data: visible } });
+  await emit({ event: { type, time, data: visible } });
 }
 function textBlocks(content) {
   return content?.filter((block) => block.type === "text").map((block) => ({ type: "text", text: block.text })) ?? [];
@@ -88,7 +120,7 @@ async function baseline(frame, address, invoke, emit, progress) {
     page = await invoke("events", { address, throughSeq: frame.cursor, beforeSeq, maxMessages: 100 });
     pages.push(page.records);
   }
-  for (const records of pages.reverse()) for (const record of records) publish(record.event, emit);
+  for (const records of pages.reverse()) for (const record of records) await publish(record.event, emit, address.sessionId, invoke);
   progress?.restore(frame.assistantStream?.activeAttempt);
   const values = frame.projections.values;
   emit({
@@ -111,7 +143,7 @@ export async function follow({ invoke, stream, sessionId, emit, signal, watch })
       if (frame.type === "snapshot") {
         await baseline(frame, address, invoke, emit, progress);
         if (!watch) return true;
-      } else if (frame.type === "event") publish(frame.event, emit);
+      } else if (frame.type === "event") await publish(frame.event, emit, sessionId, invoke);
       else if (frame.type === "assistant-stream") progress?.live(frame.frame);
     }
     if (!signal.aborted) throw Error("session disconnected");

@@ -1,6 +1,6 @@
 {
   "name": "dsh-hcode-bridge",
-  "version": "0.1.2",
+  "version": "0.1.4",
   "private": true,
   "files": ["index.mjs", "session.mjs", "streams.mjs", "cordis.patch.yml"],
   "type": "module",
