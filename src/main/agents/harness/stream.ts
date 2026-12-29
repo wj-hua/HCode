@@ -33,7 +33,7 @@ export class HarnessStream {
   private waitingToSend = false;
   private nativePermission?: string;
   private effort?: string;
-  private pending?: { turn: string; requestId: string };
+  private pending?: { turn: string; requestId: string; control: AbortController; onSteer?: () => void };
   private state: ChatRunState = "idle";
   private error?: string;
   private model?: string;
@@ -98,12 +98,21 @@ export class HarnessStream {
     if (!this.active || this.stop.signal.aborted) throw Error("Harness 观察已断开");
     if (this.pending || this.state === "running") throw Error("Harness 原会话正在运行");
     this.rows.lastAnswer = "";
-    this.pending = { turn: params.executionTurnId!, requestId };
+    this.pending = { turn: params.executionTurnId!, requestId, control: new AbortController(), onSteer: params.hosted?.onSteer };
     this.permissionMode = params.permissionMode;
     this.model = params.model ?? this.model;
     this.error = undefined;
     this.state = "running";
     this.publish();
+    return this.pending.control.signal;
+  }
+  /** 委派连接与原生观察独立。回传失败不代表原生已停止，不提前释放回合锁。 */
+  delegationLost(message: string) {
+    this.error = "委派通道已断开，请核对原任务。" + message;
+    this.publish();
+  }
+  steered() {
+    this.pending?.onSteer?.();
   }
   rejected(error: string) {
     this.finish("failed", error);
@@ -127,6 +136,7 @@ export class HarnessStream {
   private finish(outcome: NonNullable<HarnessProjector["outcome"]>, error?: string) {
     const pending = this.pending;
     this.pending = undefined;
+    pending?.control.abort();
     this.state = error ? "error" : "idle";
     this.error = error;
     if (pending)

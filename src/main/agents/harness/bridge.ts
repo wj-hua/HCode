@@ -33,7 +33,7 @@ export class HarnessBridge {
   async request<T>(
     input: object,
     schema: z.ZodType<T>,
-    onFrame?: (frame: Record<string, unknown>) => void,
+    onFrame?: (frame: Record<string, unknown>, reply: (response: object) => void) => void,
     signal?: AbortSignal,
   ): Promise<T> {
     signal?.throwIfAborted();
@@ -54,7 +54,9 @@ export class HarnessBridge {
           if (typeof frame.error === "string") throw Error(codes[frame.error] ?? "Harness 操作失败（" + frame.error + "）");
           if ("result" in frame) return schema.parse(frame.result);
           if (!onFrame) throw Error("Harness 返回意外的事件");
-          onFrame(frame);
+          onFrame(frame, response => {
+            if (!socket.destroyed && socket.writable) socket.write(JSON.stringify(response) + "\n");
+          });
           if (frame.ready) socket.setTimeout(0);
         }
         if (buffer.length > 32 * 1024 * 1024) throw Error("Harness 数据帧过大");

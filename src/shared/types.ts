@@ -40,6 +40,7 @@ export interface SlashCommandsEvent {
 }
 
 export interface AgentStatus {
+  harnessDelegation?: boolean;
   kind: AgentKind;
   found: boolean;
   path?: string;

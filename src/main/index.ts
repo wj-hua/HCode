@@ -407,7 +407,11 @@ async function bootstrap() {
 
   execution = new SessionExecutionService({
     ordinaryTools: (params, turnId, signal) => {
-      if (!HOSTED_TOOL_AGENTS.has(params.agent)) return undefined;
+      // 渠道只接收本轮委派，不共享记忆工具。「仅对话」也不能经子会话间接使用工具。
+      if (params.agent === 'api' || params.agent === 'dsh') {
+        if (!store.settings.agentDelegation || (params.agent === 'api' && params.permissionMode === 'chat')) return undefined;
+        return invocations.tools(params, turnId, signal);
+      }
       return mergeHosted([
         store.settings.agentDelegation ? invocations.tools(params, turnId, signal) : undefined,
         store.settings.memoryEnabled ? memory.tools(params, signal) : undefined,
@@ -445,7 +449,7 @@ async function bootstrap() {
     if (invocationSidebarState.get(call.id) === signature) return;
     invocationSidebarState.set(call.id, signature);
     send("sessions:indexChanged", { projectPaths: [call.source.projectPath] });
-  }, agent => getDefaultModel(store.settings, agent), agents);
+  }, agent => getDefaultModel(store.settings, agent), agents, () => store.settings.defaultPermissionModes);
   handle('agentInvocation:list', (key, nativeId) => invocations.list(key, nativeId));
   handle('agentInvocation:cancel', id => invocations.cancel(id));
   const collaborationRepository = new CollaborationRepository(join(app.getPath("userData"), "collaborations"));

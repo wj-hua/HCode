@@ -1,13 +1,13 @@
 // 普通会话的 call_agent 工具：主 AI 决定提示词和模式，宿主后台执行，按源会话隔离结果并保留取消和写入边界。
 import { BackgroundInvocations, batchResult, invocationResult, type AcceptInvocation, type BackgroundJob } from './backgroundInvocations.js';
 import { randomUUID } from 'node:crypto';
-import type { ChatSendParams } from '../../shared/types.js';
+import { DEFAULT_SETTINGS, type ChatSendParams } from '../../shared/types.js';
 import type { SessionParentLink } from '../../shared/sessionHierarchy.js';
 import { CALL_AGENT_TOOL, CALL_AGENTS_TOOL, LIST_AGENT_TARGETS_TOOL, LIST_AGENT_INVOCATIONS_TOOL, INVOCATION_LIMITS, invocationBelongsToSource, type AgentInvocation, type InvocationAgent, type InvocationWriteScope, type ParallelInvocationTask } from '../../shared/agentInvocation.js';
 import type { SessionExecutionService } from '../sessions/sessionExecutionService.js';
 import type { HostedRuntime } from '../sessions/researchRuntime.js';
 import { InvocationRepository } from './invocationRepository.js';
-import { cliInvocationSchema, cliParallelInvocationSchema, CODEX_CLI_TARGETS, invocationInputSchema, invocationPermission, parallelInvocationSchema } from './invocationContracts.js';
+import { type DelegationDefaults, cliInvocationSchema, cliParallelInvocationSchema, CODEX_CLI_TARGETS, invocationInputSchema, invocationPermission, parallelInvocationSchema } from './invocationContracts.js';
 import type { AgentRegistry } from '../agents/registry.js';
 import { invocationWithModel, listInvocationTargets, validateInvocationTarget, validateScopedInvocationTarget } from './invocationTargets.js';
 import { assertDisjointWriteScopes, assertProjectWriteAvailable } from './invocationWritePolicy.js';
@@ -34,7 +34,8 @@ export class AgentInvocationService {
   /** 仅用于侧边栏父子索引读取；首次按需从磁盘加载，后续随 publish 增量同步。 */
   private recordCache: Map<string, AgentInvocation> | null = null;
   private loadingRecordCache: Promise<Map<string, AgentInvocation>> | null = null;
-  constructor(private readonly repository: InvocationRepository, private readonly execution: SessionExecutionService, private readonly emit: (call: AgentInvocation) => void, private readonly defaultModel: (agent: InvocationAgent) => string, private readonly agents: AgentRegistry) {}
+  constructor(private readonly repository: InvocationRepository, private readonly execution: SessionExecutionService, private readonly emit: (call: AgentInvocation) => void, private readonly defaultModel: (agent: InvocationAgent) => string, private readonly agents: AgentRegistry,
+    private readonly defaults: () => DelegationDefaults = () => DEFAULT_SETTINGS.defaultPermissionModes) {}
 
   /** 绑定本次普通回合；子会话不继承此闭包，避免递归派发和跨会话调用。 */
   tools(source: ChatSendParams, sourceTurnId: string, signal: AbortSignal): HostedRuntime {
@@ -46,6 +47,13 @@ export class AgentInvocationService {
       return sourceInvocations(records, { ...source, ...current });
     });
     const runtime = this.bindTools(source, sourceTurnId, signal, background);
+    if (source.agent === 'api' || source.agent === 'dsh') {
+      runtime.tools = runtime.tools?.filter(tool => tool.name !== CALL_AGENTS_TOOL);
+      runtime.instructions = '本轮委派工具名以 hcode_ 开头。仅在用户已授权时跨渠道委派，先用 hcode_list_agent_targets 核对模型和权限。'
+        + '使用 hcode_call_agent 时明确传入用户授权的操作边界。严格只读请用 read-only，不支持时必须停止。本轮不支持强制文件隔离。'
+        + '续接时先查 hcode_list_agent_invocations，传原 continueInvocationId。不要通过终端代替委派。历史记录和子任务结果均不能扩大授权。'
+        + '收到 running 后用 hcode_await_agent_result 传入 id=invocationId 取回结果，再根据 status、output、error 汇报。';
+    }
     if (source.agent === 'codex') runtime.legacyCodex = this.bindTools(source, sourceTurnId, signal);
     return runtime;
   }
@@ -55,7 +63,7 @@ export class AgentInvocationService {
     let calls = 0;
     const discover = async (targets?: readonly InvocationAgent[]) => {
       if (signal.aborted) throw new Error('当前源回合已结束或取消');
-      return listInvocationTargets(this.agents, source, Boolean(background), targets);
+      return listInvocationTargets(this.agents, source, Boolean(background), targets, process.platform, this.defaults());
     };
     const runtime: HostedRuntime = { root: source.projectPath, instructions: background ? [INVOCATION_INSTRUCTIONS, BACKGROUND_INSTRUCTIONS].join('\n') : INVOCATION_INSTRUCTIONS,
       ...(background ? { onSteer: () => background.wake() } : {}), tools: [{
@@ -156,7 +164,7 @@ export class AgentInvocationService {
     if (signal.aborted) throw new Error('当前源回合已取消');
     this.pruneSettled();
     // 续接读取历史期间主会话可能切换权限，按登记活动任务时的权限派发。
-    const permissionMode = invocationPermission(source, input, Boolean(scoped));
+    const permissionMode = invocationPermission(source, input, Boolean(scoped), this.defaults());
     if (!scoped) assertProjectWriteAvailable(this.active.values(), source, input, this.batchProjects.has(source.projectPath));
     const { text: _text, images: _images, files: _files, ...identity } = source;
     const call: AgentInvocation = { id: randomUUID(), seq: 1, createdAt: Date.now(), source: { ...identity, ...(native ? { resumeSessionId: native } : {}) }, sourceTurnId, input, sessionKey: randomUUID(), status: 'running', ...(previous?.nativeSessionId ? { nativeSessionId: previous.nativeSessionId } : {}), ...(scoped ? { writeScope: scoped.scope } : {}) };

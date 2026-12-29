@@ -468,7 +468,10 @@ export function Composer({
   const showDelegationBadge = Boolean(
     agentDelegation &&
       !conversation.compareId &&
-      (conversation.agent === "claude" || conversation.agent === "codex"),
+      (conversation.agent === "claude" ||
+        conversation.agent === "codex" ||
+        (conversation.agent === "api" && conversation.permissionMode !== "chat") ||
+        (conversation.agent === "dsh" && agentStatuses?.some(status => status.kind === "dsh" && status.harnessDelegation))),
   );
   const showAgyBadge = conversation.agent === "agy" && hasAgyAccountBadge(agyAccount);
   // 手机窄屏将云中继通道切换与只读状态移到上方次级条，避免挤占主操作行导致文字重叠。

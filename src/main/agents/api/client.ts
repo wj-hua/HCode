@@ -43,6 +43,7 @@ export async function discover(channel: Route) {
 }
 
 export interface ApiTurn {
+  system?: string;
   channel: Route;
   model: string;
   effort?: string;
@@ -139,6 +140,7 @@ async function streamReply(turn: ApiTurn, idle: ModelIdleTimeout): Promise<ChatU
   const usage = outputUsage(onProgress);
   let contextUsedTokens: number | undefined;
   const result = streamText({
+    system: turn.system,
     // start-step 随首个响应分片到达。请求发出前就更新步数，覆盖首字等待期。
     experimental_onStepStart: ({ stepNumber }) => {
       idle.pulse();

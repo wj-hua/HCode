@@ -81,8 +81,8 @@ export class ApiAgent implements AgentProvider {
   /** 持久化身份后才发请求。渠道切换必须新建会话，避免历史被转交给另一家。 */
   async send(params: AgentSendParams) {
     checkMode(params.permissionMode);
-    if (params.research || params.hosted || (params.onNativeSession && params.permissionMode !== "chat"))
-      throw Error("自定义 API 委派仅支持文字对话");
+    if (params.research || (params.hosted && (params.onNativeSession || params.permissionMode === "chat")))
+      throw Error("当前 API 会话不允许挂载这些工具");
     if (params.images?.length || params.files?.length) throw Error("自定义 API 暂只发送文本，请使用 Harness 处理附件");
     const { sessionKey, projectPath, resumeSessionId, effort } = params;
     const previous = this.live.get(sessionKey);
@@ -172,7 +172,8 @@ export class ApiAgent implements AgentProvider {
         root: history.projectPath,
       });
       entry.usage = await complete({
-        tools: await live.tools.catalog(),
+        tools: await live.tools.catalog(params.hosted),
+        system: params.hosted?.instructions,
         channel,
         model,
         effort: params.effort,

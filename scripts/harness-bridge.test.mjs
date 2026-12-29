@@ -158,3 +158,44 @@ it("历史和实时只解析用户图片引用，缺图不丢消息或泄露宿�
   expect(result[2].event.data.content).toMatchObject([{ text: "测试" }, { type: "image", unavailable: true }, { type: "image", name: "second" }]);
   expect(JSON.stringify(result)).not.toMatch(/private|hidden/);
 });
+
+it("仅本次 HCode 消息可委派，实时只读、会话隔离与断开撤销生效", async () => {
+  const { EventEmitter } = await import("node:events");
+  const { delegateTurn } = await import("../plugins/hcode-harness/delegation.mjs");
+  const socket = new EventEmitter();
+  const control = new AbortController();
+  const dispose = vi.fn();
+  const register = vi.fn(() => dispose);
+  const on = vi.fn(() => dispose);
+  const agent = { session: { id: "one" }, ctx: { tools: { register }, on } };
+  const emit = vi.fn();
+  const permission = vi.fn(async () => "read-only");
+  const done = delegateTurn({
+    agent, socket, signal: control.signal, emit, checkPermission: permission, send: async () => ({ accepted: true }),
+    input: { sessionId: "one", requestId: "source", tools: [{ name: "hcode_call_agent" }, { name: "hcode_list_agent_targets" }] },
+  });
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledOnce());
+  const event = on.mock.calls[0][1];
+  const message = rpcId => event(agent.session, { type: "user/message", data: { source: { kind: "user", rpcId } } });
+  const exec = { agent, signal: control.signal };
+  const invoke = register.mock.calls[0][0].execute;
+  message("foreign");
+  await expect(invoke({ mode: "read-only" }, exec)).rejects.toThrow("当前回合");
+  message("source");
+  await expect(invoke({ mode: "execute" }, exec)).rejects.toThrow("只读");
+  await expect(invoke({ mode: "read-only" }, { ...exec, agent: { session: { id: "other" } } })).rejects.toThrow("当前回合");
+  const targets = register.mock.calls[1][0].execute({}, exec);
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledTimes(2));
+  const { id } = emit.mock.calls[1][0].call;
+  socket.emit("data", JSON.stringify({ id, text: JSON.stringify([{ canExecute: true, inheritedPermissionMode: "default" }]) }) + "\n");
+  expect(JSON.parse(await targets)[0].canExecute).toBe(false);
+  permission.mockResolvedValue("workspace-write");
+  const pending = invoke({ mode: "execute" }, exec);
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledTimes(3));
+  control.abort();
+  await expect(pending).rejects.toThrow("关闭");
+  await done;
+  expect(dispose).toHaveBeenCalledTimes(3);
+  expect(socket.listenerCount("data")).toBe(0);
+  await expect(invoke({ mode: "execute" }, exec)).rejects.toThrow("当前回合");
+});

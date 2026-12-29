@@ -7,7 +7,7 @@ import { hashBytes } from "../../collaboration/workspaces/fileManifest.js";
 import { ApiAgent } from "../api/apiAgent.js";
 import { ApiHistory } from "../api/history.js";
 import { ChannelStore } from "../api/channels.js";
-import type { AgentEvents } from "../types.js";
+import type { AgentEvents, AgentSendParams } from "../types.js";
 import type { PermissionRequestEvent } from "../../../shared/types.js";
 vi.mock("electron", () => ({ shell: { trashItem: vi.fn() } }));
 
@@ -80,8 +80,8 @@ function fixture(mode: string, name?: string, input: Record<string, unknown> = {
       );
     }),
   );
-  const send = () =>
-    api.send({ agent: "api", sessionKey: "test", permissionMode: mode, projectPath: root, model: "local/test", text: "test" });
+  const send = (options: Pick<AgentSendParams, "hosted" | "onNativeSession"> = {}) =>
+    api.send({ agent: "api", sessionKey: "test", permissionMode: mode, projectPath: root, model: "local/test", text: "test", ...options });
   const done = () => vi.waitFor(() => expect(events.turnOutcome).toHaveBeenCalledTimes(1), { timeout: 4000 });
   const pending = async (): Promise<PermissionRequestEvent> => {
     await vi.waitFor(() => expect(events.permission).toHaveBeenCalledOnce());
@@ -135,7 +135,7 @@ it("只读结果发送给同一模型，历史回放保留工具行", async () =
 });
 it.each(["deny", "allow", "interrupt"] as const)("工作区写入等待单次审批 %s", async (decision) => {
   const task = fixture("workspace-write", "write_file", { path: "new.txt", content: "hello", expectedHash: null });
-  await task.send();
+  await task.send({ onNativeSession: vi.fn() });
   const request = await task.pending();
   const dest = join(task.root, "new.txt");
   expect(existsSync(dest)).toBe(false);
@@ -156,7 +156,7 @@ it.each(["deny", "allow", "interrupt"] as const)("工作区写入等待单次审
 it("完全放行执行项目命令并回传输出", async () => {
   const task = fixture("full-access", "run_command", { command: "cat demo.txt" });
   writeFileSync(join(task.root, "demo.txt"), "test-shell-output");
-  await task.send();
+  await task.send({ onNativeSession: vi.fn() });
   await task.done();
   expect(JSON.stringify(task.bodies[1])).toContain("test-shell-output");
   expect(task.events.permission).not.toHaveBeenCalled();
@@ -334,4 +334,20 @@ it("用户在空闲到期前停止时保留取消状态", async () => {
   await task.done();
   expect(task.events.turnOutcome).toHaveBeenCalledWith(expect.objectContaining({ outcome: "cancelled", error: undefined }));
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("API 主会话仅发布委派工具并回传真实结果，子会话不能递归派发", async () => {
+  const task = fixture("workspace-write", "hcode_list_agent_targets");
+  const execute = vi.fn(async () => ["CHILD_TARGET"]);
+  const hosted = { root: task.root, instructions: "DELEGATION_RULES", tools: [
+    { name: "list_agent_targets", description: "查询目标", schema: {}, execute },
+    { name: "memory_search", description: "不应暴露", schema: {}, execute },
+  ] };
+  await expect(task.send({ hosted, onNativeSession: vi.fn() })).rejects.toThrow();
+  await task.send({ hosted });
+  await task.done();
+  expect(execute).toHaveBeenCalledOnce();
+  expect(JSON.stringify(task.bodies[0])).toContain("DELEGATION_RULES");
+  expect(JSON.stringify(task.bodies[0])).not.toContain("memory_search");
+  expect(JSON.stringify(task.bodies[1])).toContain("CHILD_TARGET");
 });

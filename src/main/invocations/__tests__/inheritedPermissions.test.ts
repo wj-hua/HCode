@@ -13,6 +13,10 @@ const targets = ['claude', 'codex', 'agy'] as const;
 const review = { mode: 'execute', prompt: '只审核已有截图，禁止修改文件' };
 
 it.each([
+  ['api', 'workspace-write', 'default', 'untrusted', 'default'],
+  ['api', 'full-access', 'bypassPermissions', 'full-access', 'bypass'],
+  ['dsh', 'harness', 'default', 'untrusted', 'default'],
+  ['dsh', 'harness-full', 'default', 'untrusted', 'default'],
   ['claude', 'default', 'default', 'untrusted', 'default'],
   ['claude', 'acceptEdits', 'acceptEdits', 'untrusted', 'accept-edits'],
   ['claude', 'bypassPermissions', 'bypassPermissions', 'full-access', 'bypass'],
@@ -37,12 +41,13 @@ it.each([
   ]);
 });
 
-it.each([['claude', 'plan'], ['codex', 'read-only']] as const)('%s 的 %s 只允许受限委派，能力查询与准入一致', async (agent, permissionMode) => {
+it.each([['api', 'read-only'], ['claude', 'plan'], ['codex', 'read-only']] as const)('%s 的 %s 只允许受限委派，能力查询与准入一致', async (agent, permissionMode) => {
   const runtime = data.service.tools({ ...data.source, agent, permissionMode }, 'limited', data.abort.signal);
   const discovery = await runtime.tools!.find(tool => tool.name === 'list_agent_targets')!.execute({});
   expect(discovery).toMatchObject([...targets, 'dsh', 'api'].map(agent => ({ agent, canExecute: false, canExecuteParallel: false, canExecuteScopedParallel: false })));
   await expect(callAndWait(runtime, { ...review, agent: 'claude' })).rejects.toThrow('计划模式');
-  await expect(callAndWait(runtime, { tasks: data.tasks }, 'call_agents')).rejects.toThrow('计划模式');
+  if (agent === 'api') expect(runtime.tools!.some(tool => tool.name === 'call_agents')).toBe(false);
+  else await expect(callAndWait(runtime, { tasks: data.tasks }, 'call_agents')).rejects.toThrow('计划模式');
   await callAndWait(runtime, { ...review, mode: 'read-only', agent: 'claude' });
   expect(data.sent).toHaveLength(1);
   expect(data.sent[0]?.research?.root).toBe(data.project);
@@ -111,4 +116,24 @@ it('审批只有活动子调用能关联主会话，不能带出提示词、附�
   expect(data.service.locksPermission(data.source.sessionKey)).toBe(false);
   expect(data.service.locksPermission(data.sent[0]!.sessionKey)).toBe(false);
   expect(data.service.permissionDelegation(data.sent[0]!.sessionKey)).toBeUndefined();
+});
+
+it('子会话按当前目标默认权限和主会话授权执行，续接重新收紧权限', async () => {
+  const defaults = { api: 'full-access', dsh: 'harness-full' };
+  const fixture = await parallelInvocationFixture(defaults);
+  try {
+    const harness = fixture.service.tools({ ...fixture.source, agent: 'dsh', permissionMode: 'harness-full' }, 'turn', fixture.abort.signal);
+    const targets = await harness.tools!.find(tool => tool.name === 'list_agent_targets')!.execute({});
+    expect(targets).toContainEqual(expect.objectContaining({ agent: 'api', inheritedPermissionMode: 'workspace-write' }));
+    const first = await callAndWait(harness, { ...review, agent: 'api' }) as { invocationId: string };
+    defaults.api = 'read-only';
+    await callAndWait(harness, { ...review, agent: 'api', continueInvocationId: first.invocationId });
+    const api = fixture.service.tools({ ...fixture.source, agent: 'api', permissionMode: 'full-access' }, 'next', fixture.abort.signal);
+    await callAndWait(api, { ...review, agent: 'dsh' });
+    defaults.api = 'full-access';
+    await callAndWait(fixture.runtime, { ...review, agent: 'api' });
+    expect(fixture.sent.map(input => input.permissionMode)).toEqual(['workspace-write', 'read-only', 'harness-full', 'full-access']);
+    expect(fixture.sent[1]?.resumeSessionId).toBeTruthy();
+    expect(fixture.sent.every(input => !input.hosted)).toBe(true);
+  } finally { await fixture.cleanup(); }
 });
