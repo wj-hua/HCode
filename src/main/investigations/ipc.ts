@@ -6,13 +6,13 @@ import type { InvestigationHost } from "./host.js";
 export function registerInvestigationIpc(
   ipc: Pick<IpcMain, "handle">,
   mainWindow: () => BrowserWindow | null,
-  host: Pick<InvestigationHost, "status" | "enable" | "revoke">,
+  host: Pick<InvestigationHost, "status" | "enable" | "revoke"> & { ready?(): Promise<void> },
   entry: string,
 ) {
   const requireDesktop = desktopGuard(mainWindow, entry, "仅主窗口可管理排查授权");
   ipc.handle("investigation:status", event => {
     requireDesktop(event);
-    return host.status();
+    return host.ready ? host.ready().then(() => host.status()) : host.status();
   });
   ipc.handle("investigation:enable", (event, config) => {
     requireDesktop(event);

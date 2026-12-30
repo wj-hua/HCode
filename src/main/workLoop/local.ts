@@ -1,4 +1,5 @@
 // 桌面单实例的同账号 CLI 入口。只发布本机地址，业务令牌始终由各自主进程宿主保管。
+import type { cliStartup } from "./startup.js";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ const frame = z.union([
 
 /** 描述文件只做定位。目录和独立 socket 均限制为当前账户，业务请求继续走原有校验及撤权逻辑。 */
 export async function startLocalCli(home: string, version: string, analysis: InferenceHost, coding: InvestigationHost,
-  development = false) {
+  development = false, startup?: ReturnType<typeof cliStartup>) {
   const directory = join(home, development ? ".hcode-gworkloop-dev" : ".hcode-gworkloop");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const info = lstatSync(directory);
@@ -27,6 +28,12 @@ export async function startLocalCli(home: string, version: string, analysis: Inf
     const parsed = frame.safeParse(raw);
     if (!parsed.success) return failure("invalid_request");
     const input = parsed.data;
+    // 等待对应能力完成重启校验，避免客户端把尚未就绪当成用户撤权。
+    if (startup) {
+      if (input.scope !== "investigation") await startup.light.ready();
+      if (input.scope !== "inference") await startup.heavy.ready();
+      signal.throwIfAborted();
+    }
     if (input.scope === "status") {
       const light = analysis.status();
       const heavy = coding.status();

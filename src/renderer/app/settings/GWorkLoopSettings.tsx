@@ -32,7 +32,7 @@ export function GWorkLoopSettings() {
           <span role="status" className="text-ui-xs">{connectionLabel(available)}</span>
         </div>
         <p className="text-ui-sm leading-relaxed text-foreground/85">
-          通过命令行查询状态、分类消息、发起和续接项目排查。同一系统账号下的程序可使用已启用的能力并消耗额度，排查时可能向模型发送项目内容。
+          通过命令行查询状态、分类消息、发起和续接项目排查。同一系统账号下的程序可使用已启用的能力并消耗额度，排查时可能向模型发送项目内容。重启后自动恢复已启用的轻量分析和只读排查。修复权限仅本次有效。
         </p>
       </header>
       <Tabs defaultValue="settings" className="min-w-0 gap-4">
@@ -45,7 +45,7 @@ export function GWorkLoopSettings() {
           <GWorkLoopInference />
           <GWorkLoopInvestigation />
           <p className="text-ui-xs leading-relaxed text-foreground/85">
-            两项能力独立启用，退出 HCode 后授权失效。更换来源、模型或推理强度前请先撤销对应授权。
+            撤销授权会取消自动恢复。若重启后显示未启用，请核对来源、模型和推理强度后重新启用。
           </p>
         </TabsContent>
         <TabsContent value="guide" forceMount className="min-w-0 data-[state=inactive]:hidden">

@@ -6,13 +6,13 @@ import type { InferenceHost } from "./host.js";
 export function registerInferenceIpc(
   ipc: Pick<IpcMain, "handle">,
   mainWindow: () => BrowserWindow | null,
-  host: Pick<InferenceHost, "status" | "enable" | "revoke">,
+  host: Pick<InferenceHost, "status" | "enable" | "revoke"> & { ready?(): Promise<void> },
   entry: string,
 ) {
   const requireDesktop = desktopGuard(mainWindow, entry, "仅主窗口可管理推理授权");
   ipc.handle("inference:status", event => {
     requireDesktop(event);
-    return host.status();
+    return host.ready ? host.ready().then(() => host.status()) : host.status();
   });
   ipc.handle("inference:enable", (event, config) => {
     requireDesktop(event);

@@ -58,7 +58,7 @@ export function useLocalGrant<Config, Status>(channels: GrantChannels<Config, St
       }
       setView({ enabled: true, status: await channels.enable(config) });
     } catch {
-      setError(config ? channels.errors.enable : "未能确认撤销，请重试或退出 HCode。");
+      setError(config ? channels.errors.enable : "未能确认撤销，重启后可能再次启用。请检查目录权限并重试。");
     } finally {
       changing.current = false;
       setPending(false);
