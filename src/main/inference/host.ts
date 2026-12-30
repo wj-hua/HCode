@@ -116,9 +116,10 @@ export class InferenceHost {
     if (!auth || auth.status.revision !== revision || !matchesToken(input.token, auth.token)) return failure("unauthorized");
     if (input.op !== "run") {
       return { ok: true, version: 1, profile: "gworkloop", revision, model: auth.model,
-        purpose: "classify", remaining: null, ...(local && input.contextVersion && { contextVersion: 1 }) };
+        purpose: "classify", remaining: null, ...(local && input.contextVersion && { contextVersion: 1 }),
+        ...(local && input.contextVersion && input.batchVersion && { batchVersion: 1 }) };
     }
-    if (!local && input.request.context) return failure("invalid_request");
+    if (!local && ("items" in input.request || input.request.context)) return failure("invalid_request");
     if (input.revision !== revision) return failure("unauthorized");
     return this.run(auth, input.request, signal, input.usageDetails === true);
   }

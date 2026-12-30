@@ -25,14 +25,22 @@ const contextSchema = z.strictObject({
   last: z.strictObject({ category, needsReply: z.boolean(), candidate: z.boolean() }),
 });
 
-export const probeSchema = z.strictObject({
-  context: contextSchema.optional(), version, requestId: z.uuid(), purpose, schema: z.literal("triage-probe.v1"), evidence, maxOutputTokens: z.literal(256),
-});
+const envelope = { version, requestId: z.uuid(), purpose, maxOutputTokens: z.literal(256) };
+const content = { context: contextSchema.optional(), evidence };
+const itemId = z.enum(["i1", "i2", "i3"]);
+// 整个请求共用单批上限和证据编号空间。固定位置编号不允许携带外部事项标识。
+const batchItems = z.array(z.strictObject({ id: itemId, ...content })).min(2).max(3).refine(items =>
+  items.every((item, index) => item.id === "i" + (index + 1)) &&
+  evidence.safeParse(items.flatMap(item => item.evidence)).success);
+export const probeSchema = z.discriminatedUnion("schema", [
+  z.strictObject({ ...envelope, schema: z.literal("triage-probe.v1"), ...content }),
+  z.strictObject({ ...envelope, schema: z.literal("triage-batch.v1"), items: batchItems }),
+]);
 export type Probe = z.infer<typeof probeSchema>;
 
 const token = z.string();
 export const requestSchema = z.union([
-  z.strictObject({ version, op: z.enum(["status", "models"]), token, contextVersion: version.optional() }),
+  z.strictObject({ version, op: z.enum(["status", "models"]), token, contextVersion: version.optional(), batchVersion: version.optional() }),
   z.strictObject({ version, op: z.literal("run"), token, profile, revision, request: probeSchema, usageDetails: z.literal(true).optional() }),
 ]);
 
@@ -43,7 +51,7 @@ export function failure(code: z.infer<typeof errorCode>) {
   return { ok: false, version: 1, code } as const;
 }
 export const statusSchema = z.strictObject({
-  ok: z.literal(true), version, profile, revision, model, purpose, remaining: count.nullable(), contextVersion: version.optional(),
+  ok: z.literal(true), version, profile, revision, model, purpose, remaining: count.nullable(), contextVersion: version.optional(), batchVersion: version.optional(),
 });
 const totalsSchema = z.strictObject({ input: count, output: count });
 /** 缓存读写均为输入的子集。渠道未报告时省略，不能用 0 代替未知。 */
@@ -51,21 +59,30 @@ export const usageSchema = totalsSchema.extend({
   cachedInput: count.optional(), cacheWrite: count.optional(),
 }).refine(value => (value.cachedInput ?? 0) + (value.cacheWrite ?? 0) <= value.input);
 
-/** 只允许本次输入的非空有序子序列，短 ID 的数值顺序不一定是消息顺序。 */
+const suggestion = z.strictObject({
+  category, needsReply: z.boolean(), candidate: z.boolean(), evidenceIds: z.array(evidenceId).min(1).max(20),
+});
+
+/** 只允许本事项输入的非空有序子序列，短 ID 的数值顺序不一定是消息顺序。 */
+function validReferences(rows: z.infer<typeof evidence>, references: string[]) {
+  let previous = -1;
+  for (const id of references) {
+    const position = rows.findIndex(row => row.id === id);
+    if (position <= previous) return false;
+    previous = position;
+  }
+  return true;
+}
+
+/** 缺项、错位或串项时整批拒绝，不能把错误结果按下标分给其他事项。 */
 export function resultSchema(request: Probe) {
-  const ids = request.evidence.map(item => item.id);
-  return z.strictObject({
-    category, needsReply: z.boolean(), candidate: z.boolean(),
-    evidenceIds: z.array(evidenceId).min(1).max(ids.length).refine(references => {
-      let previous = -1;
-      for (const id of references) {
-        const position = ids.indexOf(id);
-        if (position <= previous) return false;
-        previous = position;
-      }
-      return true;
-    }),
-  });
+  if ("items" in request) {
+    const items = request.items;
+    return z.array(suggestion.extend({ id: itemId })).length(items.length).refine(results =>
+      results.every((result, index) => result.id === items[index]?.id &&
+        validReferences(items[index].evidence, result.evidenceIds)));
+  }
+  return suggestion.refine(result => validReferences(request.evidence, result.evidenceIds));
 }
 
 export function successSchema(request: Probe, status: z.infer<typeof statusSchema>, detailed = false) {

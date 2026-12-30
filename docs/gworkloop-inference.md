@@ -131,17 +131,32 @@ JSON
 
 新版 CLI 仅在宿主对无正文的扩展状态查询明确返回 `invalid_request` 时改查基础状态。已确认的请求若带有前文且能力不可用，调用失败，禁止剥离前文重发或重试推理。旧令牌接口不支持前文。
 
+## 自动分类合批
+
+调用方同时设置 `HCODE_INFERENCE_CONTEXT=1` 和 `HCODE_INFERENCE_BATCH=1`，通过 `hcode inference status --json` 查询能力。只有同时返回 `contextVersion: 1` 和 `batchVersion: 1` 才能合批。默认不增加状态字段。旧宿主明确拒绝无正文查询时，CLI 先查仅含前文的状态，再按需查基础状态。已提交的推理不降级、不重发。
+
+`hcode inference run --json` 需要保留上述两个环境变量，通过标准输入传一行 `{revision, request}`。以下是合批的 `request` 示例，实际使用时生成新的请求 UUID，并在外层绑定已确认的授权版本。
+
+```json
+{"version":1,"requestId":"66d7faad-bd8a-45d1-a432-1696c0545c63","purpose":"classify","schema":"triage-batch.v1","items":[{"id":"i1","evidence":[{"id":"m1","text":"点击保存时闪退"}]},{"id":"i2","evidence":[{"id":"m2","text":"明天十点例会"}]}],"maxOutputTokens":256}
+```
+
+- GWorkLoop 仅在用户重新预览并确认后，合并同一次扫描中同群同项目的 2–3 个自动分类事项。群、项目和事项原始标识不发给宿主，业务范围由调用方核对。手动分析和单个事项仍使用 `triage-probe.v1`。
+- 事项必须依次使用 `i1`、`i2`、`i3`，各自可有上述 `context`。整批共用 20 条证据、12,000 个码点和 256 输出 Token 的协议上限，CLI 的实际输出由提供方决定。证据编号在整批唯一。
+- 成功帧沿用下文的信封，`result` 为与输入等长、顺序一致的数组，每项在单事项结果上增加 `id`。宿主和命令行分别校验顺序与逐项引用，缺项、乱序或跨项引用均拒绝整批。用量与耗时属于整个请求，不能重复累计。
+- 同一请求内的文本对模型相互可见。引用校验可拦截越界编号，无法保证模型在语义上不受同批内容影响。旧令牌接口不接受合批。
+
 ## 宿主内部 Socket 协议
 
-桌面设置只接收启用状态。以下为主进程的内部传输格式，CLI 调用方无需提供令牌或地址。
+桌面设置只接收启用状态。以下为主进程的单事项内部传输格式，CLI 调用方无需提供令牌或地址。
 
 每连接一个请求、一个响应，均为单行 UTF-8 JSON 加 LF，含 LF 最多 65536 字节。发送后保持双向连接，不能半关闭写端。收到完整响应后由宿主关闭。字段严格匹配，以下对象用 TypeScript 表示。
 
 ```ts
-type Query = { version: 1; op: "status" | "models"; token: string; contextVersion?: 1 }
+type Query = { version: 1; op: "status" | "models"; token: string; contextVersion?: 1; batchVersion?: 1 }
 type Status = {
   ok: true; version: 1; profile: "gworkloop"; revision: string
-  model: string; purpose: "classify"; remaining: number | null; contextVersion?: 1
+  model: string; purpose: "classify"; remaining: number | null; contextVersion?: 1; batchVersion?: 1
 }
 type Run = {
   version: 1; op: "run"; token: string; profile: "gworkloop"; revision: string; usageDetails?: true
@@ -173,7 +188,7 @@ type Failure = {
 
 本机命令默认保持 v1 的 `usage` 格式。调用方为单次 `hcode inference run --json` 设置环境变量 `HCODE_INFERENCE_USAGE=cache` 时，可额外获得 `usage.cachedInput`（缓存命中）与 `usage.cacheWrite`（缓存写入）。旧命令忽略变量，旧令牌模式仍只返回总数。两个分项都计入 `input`，总量仍为 `input + output`。缺失表示未报告，不能作零处理。Codex 已将命中计入输入，Claude CLI 的输入另加读写分项后统一口径。自定义 API 当前只报告总数。
 
-Run 原样带回 revision，过期版本或令牌返回 unauthorized，旧 socket 已关闭时客户端返回 unavailable。证据为同一事项本批选中的消息，共 1–20 条，ID 在 m1 至 m20 中唯一，正文非空且每条最多 2000 个 Unicode 码点，总计最多 12000 个。调用方负责按事项分组。固定模板要求忽略跨题信息，问题仍存在且触发线索足够才标为候选。宿主复核完整流、结果字段和引用，引用必须是本次输入 ID 的非空有序子序列。语义判断仍依赖模型。
+Run 原样带回 revision，过期版本或令牌返回 unauthorized，旧 socket 已关闭时客户端返回 unavailable。单事项请求的证据为同一事项本批选中的消息，共 1–20 条，ID 在 m1 至 m20 中唯一，正文非空且每条最多 2000 个 Unicode 码点，总计最多 12000 个。调用方负责按事项分组。固定模板要求忽略跨题信息，问题仍存在且触发线索足够才标为候选。宿主复核完整流、结果字段和引用，引用必须是本次输入 ID 的非空有序子序列。语义判断仍依赖模型。
 
 格式错误、鉴权失败、重复和通道繁忙不会触发新推理。模型流异常不交付部分结果。调用方应核对请求 ID、版本、模型和证据引用，遇到不匹配时丢弃结果。
 
