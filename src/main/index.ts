@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { InferenceHost } from "./inference/host.js";
+import { registerInferenceIpc } from "./inference/ipc.js";
 import { ChannelStore } from "./agents/api/channels.js";
 import { ApiHistory } from "./agents/api/history.js";
 import { ApiAgent } from "./agents/api/apiAgent.js";
@@ -249,11 +251,18 @@ async function bootstrap() {
     join(app.getPath("userData"), "agy-accounts.json"),
   );
   const channels = new ChannelStore(join(app.getPath("userData"), "api-channels.enc"), safeStorage);
+  const inference = new InferenceHost(channels);
+  const desktopEntry = process.env.HCODE_DEV_SERVER_URL || new URL("../renderer/index.html", import.meta.url).href;
+  registerInferenceIpc(ipcMain, () => mainWindow, inference, desktopEntry);
   const api = new ApiAgent(events, channels, new ApiHistory(join(app.getPath("userData"), "api-sessions")));
   const dsh = new HarnessAgent(events);
   // 凭据管理仅供本机窗口使用，不列入远程通道白名单。
   handle("channels:list", () => channels.list());
-  handle("channels:save", draft => channels.save(draft));
+  handle("channels:save", draft => {
+    const saved = channels.save(draft);
+    inference.revoke(draft.id);
+    return saved;
+  });
   handle("channels:discover", draft => discover(channels.prepare(draft, true)));
   handle("harness:pluginPath", () => harnessPluginPath(app.isPackaged ? process.resourcesPath : app.getAppPath()));
   handle("harness:observe", async (ref, key) => {
@@ -792,6 +801,7 @@ async function bootstrap() {
     }
   });
   app.on("before-quit", () => {
+    inference.revoke();
     terminals.dispose();
     invocations.dispose(); execution?.dispose();
     drafts.dispose(); expertDrafts.dispose(); codeDrafts.dispose();

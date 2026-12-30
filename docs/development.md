@@ -1,5 +1,9 @@
 # HCode 项目约定
 
+## GWorkLoop 一次性推理
+
+[桌面授权、仓库 CLI、v1 协议与隔离测试](./gworkloop-inference.md)
+
 ## 本机打包与安装
 
 - 用户要求重新安装或更新本机 App 时，统一使用 `pnpm install:app`，固定安装到 `/Applications/HCode.app`。
