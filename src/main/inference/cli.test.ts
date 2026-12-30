@@ -183,10 +183,26 @@ it("Claude 分别核算读缓存与创建缓存，明细不改变总计", async 
   expect(await run(auth,true)).toMatchObject({ok:true,usage:{input:18,output:7,cachedInput:6,cacheWrite:8}});
 });
 
-it("只给 Codex 使用独立的固定分类指令，工作目录为空且结束后回收指令", async () => {
+it("Codex 分类省略工作环境和交互工具，不挂载项目目录或关闭权限说明", async () => {
+  const marker = join(root, "classification-args");
+  mock([answer, finished], [], `fs.writeFileSync(${JSON.stringify(marker)}, JSON.stringify(args));`);
+  const auth = await host.enable({ source: "codex", selection: "tiny" });
+  expect(await run(auth)).toMatchObject({ ok: true, result });
+  const args: string[] = JSON.parse(readFileSync(marker, "utf8"));
+  const settings = args.filter((_, index) => args[index - 1] === "-c");
+  expect(settings).toEqual(expect.arrayContaining([
+    "include_environment_context=false", "tools.experimental_request_user_input.enabled=false",
+    "features.sleep_tool=false", 'features.code_mode.excluded_tool_namespaces=["functions","clock"]',
+  ]));
+  expect(settings).not.toContain("include_permissions_instructions=false");
+  expect(args.some(arg => /^(--add-dir|--cd|-C)(=|$)/.test(arg))).toBe(false);
+});
+
+it("Codex 分类禁用多 Agent 工具，独立指令不含证据且结束后回收", async () => {
   const marker = join(root, "instruction");
   mock([answer, finished], ["skills.include_instructions=false", "skills.max_context_tokens=1",
     "skills.bundled.enabled=false", "plugins._default.enabled=false", "features.plugins=false",
+    "agents.enabled=false", "features.multi_agent=false", "features.multi_agent_v2=false",
     "--ephemeral", "--ignore-rules", "--ignore-user-config", "read-only", "features.shell_tool=false"], `
     const file = JSON.parse(args.find(arg => arg.startsWith("model_instructions_file=")).split("=")[1]);
     const fixed = fs.readFileSync(file,"utf8");
