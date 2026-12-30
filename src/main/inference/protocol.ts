@@ -18,15 +18,22 @@ const evidence = z.array(z.strictObject({
 })).min(1).max(20).refine(items => new Set(items.map(item => item.id)).size === items.length &&
   items.reduce((total, item) => total + [...item.text].length, 0) <= 12000);
 
+// 只接收同事项成功批次的有限结论。前文不能包含原文、标识、证据引用或调用方自定义指令。
+const category = z.enum(["bug", "notice", "other"]);
+const contextSchema = z.strictObject({
+  analyzedCount: z.int().positive(), issue: z.boolean(), important: z.boolean(),
+  last: z.strictObject({ category, needsReply: z.boolean(), candidate: z.boolean() }),
+});
+
 export const probeSchema = z.strictObject({
-  version, requestId: z.uuid(), purpose, schema: z.literal("triage-probe.v1"), evidence, maxOutputTokens: z.literal(256),
+  context: contextSchema.optional(), version, requestId: z.uuid(), purpose, schema: z.literal("triage-probe.v1"), evidence, maxOutputTokens: z.literal(256),
 });
 export type Probe = z.infer<typeof probeSchema>;
 
 const token = z.string();
 export const requestSchema = z.union([
-  z.strictObject({ version, op: z.enum(["status", "models"]), token }),
-  z.strictObject({ version, op: z.literal("run"), token, profile, revision, request: probeSchema }),
+  z.strictObject({ version, op: z.enum(["status", "models"]), token, contextVersion: version.optional() }),
+  z.strictObject({ version, op: z.literal("run"), token, profile, revision, request: probeSchema, usageDetails: z.literal(true).optional() }),
 ]);
 
 const errorCode = z.enum(["unauthorized", "invalid_request", "budget", "duplicate", "unavailable",
@@ -36,15 +43,19 @@ export function failure(code: z.infer<typeof errorCode>) {
   return { ok: false, version: 1, code } as const;
 }
 export const statusSchema = z.strictObject({
-  ok: z.literal(true), version, profile, revision, model, purpose, remaining: count.nullable(),
+  ok: z.literal(true), version, profile, revision, model, purpose, remaining: count.nullable(), contextVersion: version.optional(),
 });
-export const usageSchema = z.strictObject({ input: count, output: count });
+const totalsSchema = z.strictObject({ input: count, output: count });
+/** 缓存读写均为输入的子集。渠道未报告时省略，不能用 0 代替未知。 */
+export const usageSchema = totalsSchema.extend({
+  cachedInput: count.optional(), cacheWrite: count.optional(),
+}).refine(value => (value.cachedInput ?? 0) + (value.cacheWrite ?? 0) <= value.input);
 
 /** 只允许本次输入的非空有序子序列，短 ID 的数值顺序不一定是消息顺序。 */
 export function resultSchema(request: Probe) {
   const ids = request.evidence.map(item => item.id);
   return z.strictObject({
-    category: z.enum(["bug", "notice", "other"]), needsReply: z.boolean(), candidate: z.boolean(),
+    category, needsReply: z.boolean(), candidate: z.boolean(),
     evidenceIds: z.array(evidenceId).min(1).max(ids.length).refine(references => {
       let previous = -1;
       for (const id of references) {
@@ -57,10 +68,10 @@ export function resultSchema(request: Probe) {
   });
 }
 
-export function successSchema(request: Probe, status: z.infer<typeof statusSchema>) {
+export function successSchema(request: Probe, status: z.infer<typeof statusSchema>, detailed = false) {
   return z.strictObject({
     ok: z.literal(true), version, requestId: z.literal(request.requestId), revision: z.literal(status.revision),
-    model: z.literal(status.model), result: resultSchema(request), usage: usageSchema.nullable(), elapsedMs: count,
+    model: z.literal(status.model), result: resultSchema(request), usage: (detailed ? usageSchema : totalsSchema).nullable(), elapsedMs: count,
   });
 }
 

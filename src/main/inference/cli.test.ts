@@ -37,8 +37,8 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function run(auth: InferenceGrant) {
-  const envelope = { version: 1, op: "run", profile: "gworkloop", revision: auth.revision, token: auth.token,
+function run(auth: InferenceGrant, detailed = false) {
+  const envelope = { version: 1, op: "run", ...(detailed && {usageDetails: true}), profile: "gworkloop", revision: auth.revision, token: auth.token,
     request: { version: 1, requestId: randomUUID(), purpose: "classify", schema: "triage-probe.v1", evidence, maxOutputTokens: 256 } };
   return new Promise<unknown>((resolve, reject) => {
     const socket = createConnection(auth.socket);
@@ -160,4 +160,39 @@ it("切换执行路径时中止在途 CLI 并回收工作目录，其他来源�
 it("轻量分析拒绝旧版或伪造的 agy 配置，既不启动原生会话也不回退到 API", async () => {
   await expect(host.enable({ source: "agy", selection: "gemini-test" })).rejects.toThrow("请选择轻量分析来源与模型");
   expect(host.status()).toBeNull();
+});
+
+it("用量明细须显式请求，Codex 缓存命中已含在输入内，缺失不能推断为零", async () => {
+  const auth = await host.enable({source:"codex",selection:"tiny"});
+  mock([answer,finished]);
+  expect(await run(auth)).toMatchObject({ok:true});
+  expect(await run(auth,true)).toMatchObject({ok:true,usage:{input:18,output:7,cachedInput:10}});
+  const legacy = await run(auth) as {usage:unknown};
+  expect(legacy.usage).toEqual({input:18,output:7});
+  for (const cached of [0, undefined, -1, 19, "10"]) {
+    mock([answer,{...finished,usage:{...finished.usage,cached_input_tokens:cached}}]);
+    const response = await run(auth,true) as {usage:unknown};
+    expect(response.usage).toEqual({input:18,output:7,...(cached === 0 && {cachedInput:0})});
+  }
+});
+
+it("Claude 分别核算读缓存与创建缓存，明细不改变总计", async () => {
+  mock([{type:"result",subtype:"success",is_error:false,result:JSON.stringify(result),
+    usage:{input_tokens:4,cache_read_input_tokens:6,cache_creation_input_tokens:8,output_tokens:7}}]);
+  const auth = await host.enable({source:"claude",selection:"tiny"});
+  expect(await run(auth,true)).toMatchObject({ok:true,usage:{input:18,output:7,cachedInput:6,cacheWrite:8}});
+});
+
+it("只给 Codex 使用独立的固定分类指令，工作目录为空且结束后回收指令", async () => {
+  const marker = join(root, "instruction");
+  mock([answer, finished], ["skills.include_instructions=false", "skills.max_context_tokens=1",
+    "skills.bundled.enabled=false", "plugins._default.enabled=false", "features.plugins=false",
+    "--ephemeral", "--ignore-rules", "--ignore-user-config", "read-only", "features.shell_tool=false"], `
+    const file = JSON.parse(args.find(arg => arg.startsWith("model_instructions_file=")).split("=")[1]);
+    const fixed = fs.readFileSync(file,"utf8");
+    if ((fs.statSync(file).mode & 0o077) || fixed.includes("合成消息") || !fixed.includes("禁止使用工具")) process.exit(5);
+    fs.writeFileSync(${JSON.stringify(marker)},file);`);
+  const auth = await host.enable({source:"codex",selection:"tiny"});
+  expect(await run(auth)).toMatchObject({ok:true});
+  expect(existsSync(readFileSync(marker,"utf8"))).toBe(false);
 });

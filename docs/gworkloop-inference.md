@@ -24,6 +24,21 @@ CLI 路径无需另填 API Key。HCode 在启用前检查可执行文件和模�
 
 为避免定时分析堆积会话文件，分析来源将 agy 置灰并在下方说明原因。旧偏好会提示重新选择，[主进程](../src/main/inference/host.ts)也拒绝启用。需要使用 agy 时，仍可在[编码重任务](./gworkloop-investigation.md)中选择。
 
+### Codex 轻量分类的输入开销
+
+本次进程使用固定的分类角色，收紧技能目录并关闭插件，不改变聊天或编码会话的默认配置。使用 [Codex 配置参数](https://developers.openai.com/codex/config-reference/) 中的 `model_instructions_file`、`skills.include_instructions`、`skills.max_context_tokens` 等选项。角色文件只含固定文案，权限 0600，与空工作目录分开，进程结束时一起回收。证据仍只通过标准输入传递，保留临时会话、只读沙箱和返回事件检查。配置支持和实际节省量取决于 CLI 版本和渠道。
+
+2026-12-30 在开发版分类模块进行四次合成对照。每次调用均使用 Codex `gpt-6.2-sol`、medium 和相同的 353 字符分类输入。各组仅一次，均正确返回软件问题、需要回复和建议排查，输出 26 Token。
+
+| 逐步增加的配置 | 总输入 | 其中缓存命中 | 耗时（毫秒） |
+| --- | ---: | ---: | ---: |
+| 原轻量配置 | 25,453 | 3,072 | 8,537 |
+| 精简技能说明及目录 | 22,300 | 3,072 | 8,587 |
+| 再关闭插件 | 22,240 | 0 | 8,038 |
+| 再使用专用分类指令 | 16,784 | 3,072 | 9,586 |
+
+末组较首组少 8,669 个输入 Token。剩余输入的组成不能从回执分解。本次未测业务语料、平均延迟或实际费用。
+
 ## 本机连接
 
 启动 HCode 时两项能力默认关闭。启用轻量分析后，**同一系统账号下的任何本机程序都能提交分类证据并消耗模型额度**。无需配对、令牌或项目授权。程序不能通过此接口读取密钥、修改模型、传系统提示词、指定工作目录或访问会话历史。
@@ -56,6 +71,14 @@ JSON
 
 `run` 只从 stdin 读取一条请求，读到 EOF 后先查 status 取得版本，再用新连接提交。每个新请求生成独立 UUID。stdout 仅一行 JSON，成功退出码 0，失败退出码 1。CLI 不自动重试。断开连接会取消推理。每个通道一次处理一笔请求，CLI 全程和宿主每个连接分别限时 60 秒。
 
+## 增量分类的可选前文
+
+调用方可执行 `HCODE_INFERENCE_CONTEXT=1 hcode inference status --json` 查询支持情况。只有返回 `contextVersion: 1` 才可在本批 `request` 中附带 `context`，执行 `hcode inference run --json` 时也要设置同一环境变量。默认查询保持旧版字段。旧 CLI 或旧宿主未声明支持时，调用方继续按原协议预览和发送本批证据。
+
+`analyzedCount` 为同一事项已成功分析的消息数，必须是正安全整数。`issue` 和 `important` 分别表示本机规则是否命中问题、紧急信号。上次分类 `last` 只含类别、是否需回复和是否建议排查。对象各层拒绝额外字段，禁止携带旧原文、标识、提要和自由文本指令。前文不占用证据编号，模型只能引用本批消息。
+
+新版 CLI 仅在宿主对无正文的扩展状态查询明确返回 `invalid_request` 时改查基础状态。已确认的请求若带有前文且能力不可用，调用失败，禁止剥离前文重发或重试推理。旧令牌接口不支持前文。
+
 ## 宿主内部 Socket 协议
 
 桌面设置只接收启用状态。以下为主进程的内部传输格式，CLI 调用方无需提供令牌或地址。
@@ -63,16 +86,20 @@ JSON
 每连接一个请求、一个响应，均为单行 UTF-8 JSON 加 LF，含 LF 最多 65536 字节。发送后保持双向连接，不能半关闭写端。收到完整响应后由宿主关闭。字段严格匹配，以下对象用 TypeScript 表示。
 
 ```ts
-type Query = { version: 1; op: "status" | "models"; token: string }
+type Query = { version: 1; op: "status" | "models"; token: string; contextVersion?: 1 }
 type Status = {
   ok: true; version: 1; profile: "gworkloop"; revision: string
-  model: string; purpose: "classify"; remaining: number | null
+  model: string; purpose: "classify"; remaining: number | null; contextVersion?: 1
 }
 type Run = {
-  version: 1; op: "run"; token: string; profile: "gworkloop"; revision: string
+  version: 1; op: "run"; token: string; profile: "gworkloop"; revision: string; usageDetails?: true
   request: {
     version: 1; requestId: string; purpose: "classify"; schema: "triage-probe.v1"
     evidence: { id: string; text: string }[]; maxOutputTokens: 256
+    context?: {
+      analyzedCount: number; issue: boolean; important: boolean
+      last: { category: "bug" | "notice" | "other"; needsReply: boolean; candidate: boolean }
+    }
   }
 }
 type Success = {
@@ -81,7 +108,7 @@ type Success = {
     category: "bug" | "notice" | "other"; needsReply: boolean
     candidate: boolean; evidenceIds: string[]
   }
-  usage: { input: number; output: number } | null; elapsedMs: number
+  usage: { input: number; output: number; cachedInput?: number; cacheWrite?: number } | null; elapsedMs: number
 }
 type Failure = {
   ok: false; version: 1
@@ -92,7 +119,9 @@ type Failure = {
 
 两种查询都只返回当前授权的 Status。新版 remaining 固定为 null，表示宿主不限制累计次数。兼容旧宿主时，数字 0 仍表示次数已用尽，budget 仅用于旧宿主。CLI 模型标识包含来源前缀，如 claude/haiku。API 沿用原模型标识。用量未知时 usage 为 null，调用方不能将其记成零。
 
-Run 原样带回 revision，过期版本或令牌返回 unauthorized，旧 socket 已关闭时客户端返回 unavailable。证据为同一事项的首条消息及后续回复，共 1–20 条，ID 在 m1 至 m20 中唯一，正文非空且每条最多 2000 个 Unicode 码点，总计最多 12000 个。调用方负责按事项分组。固定模板要求忽略跨题信息，问题仍存在且触发线索足够才标为候选。宿主复核完整流、结果字段和引用，引用必须是本次输入 ID 的非空有序子序列。语义判断仍依赖模型。
+本机命令默认保持 v1 的 `usage` 格式。调用方为单次 `hcode inference run --json` 设置环境变量 `HCODE_INFERENCE_USAGE=cache` 时，可额外获得 `usage.cachedInput`（缓存命中）与 `usage.cacheWrite`（缓存写入）。旧命令忽略变量，旧令牌模式仍只返回总数。两个分项都计入 `input`，总量仍为 `input + output`。缺失表示未报告，不能作零处理。Codex 已将命中计入输入，Claude CLI 的输入另加读写分项后统一口径。自定义 API 当前只报告总数。
+
+Run 原样带回 revision，过期版本或令牌返回 unauthorized，旧 socket 已关闭时客户端返回 unavailable。证据为同一事项本批选中的消息，共 1–20 条，ID 在 m1 至 m20 中唯一，正文非空且每条最多 2000 个 Unicode 码点，总计最多 12000 个。调用方负责按事项分组。固定模板要求忽略跨题信息，问题仍存在且触发线索足够才标为候选。宿主复核完整流、结果字段和引用，引用必须是本次输入 ID 的非空有序子序列。语义判断仍依赖模型。
 
 格式错误、鉴权失败、重复和通道繁忙不会触发新推理。模型流异常不交付部分结果。调用方应核对请求 ID、版本、模型和证据引用，遇到不匹配时丢弃结果。
 

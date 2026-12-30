@@ -1,6 +1,6 @@
 // 独立目录、真实子进程与 Unix socket。仅执行器使用替身，不读取账号、不发起真实模型调用。
 import { execFile } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
@@ -15,7 +15,7 @@ async function setup() {
   const home = mkdtempSync("/tmp/hcode-user-");
   cleanup.push(() => rmSync(home, { recursive: true, force: true }));
   const analysis = new InferenceHost({ resolve() { throw new Error("不得读取渠道"); } }, "/tmp", {
-    codex: { getStatus: async () => ({kind:"codex",found:true,path:"/mock"}), listModels: async () => [
+    codex: { getStatus: async () => ({kind:"codex",found:true,path:join(home,"model")}), listModels: async () => [
       {value:"demo",label:"demo",efforts:["low"]}] }, claude: {} as never, env: () => ({}),
   });
   const approve = vi.fn(async (_path: string, _text: string, _signal: AbortSignal) => false);
@@ -99,3 +99,56 @@ it("等待批准期间移除项目会中断审批，迟到的同意不生效且�
   expect(await send("diagnose_first")).toMatchObject({ok:true});
   expect(run).toHaveBeenCalledTimes(1);
 });
+
+it("本机命令仅在调用方要求时透传缓存明细，两种回执都只调用一次",async()=>{
+  const {home,analysis,cli} = await setup();
+  const result = {category:"bug",candidate:true,needsReply:true,evidenceIds:["m1"]};
+  const frames = [
+    {type:"item.completed",item:{type:"agent_message",text:JSON.stringify(result)}},
+    {type:"turn.completed",usage:{input_tokens:120,output_tokens:8,cached_input_tokens:96}},
+  ];
+  const lines = frames.map(frame=>JSON.stringify(frame)).join("\n");
+  const marker = join(home,"calls");
+  writeFileSync(join(home,"model"), [
+    "#!"+process.execPath, 'const fs=require("node:fs");fs.readFileSync(0);',
+    'fs.appendFileSync('+JSON.stringify(marker)+',"1");console.log('+JSON.stringify(lines)+');',
+  ].join("\n"),{mode:0o700});
+  const {revision} = await analysis.enable({source:"codex",selection:"demo"});
+  const request = () => ({revision, request:{version:1,requestId:randomUUID(),purpose:"classify",
+    schema:"triage-probe.v1",evidence:[{id:"m1",text:"合成"}],maxOutputTokens:256}});
+  expect((await cli(["inference","run"],request())).usage).toEqual({input:120,output:8});
+  const detailed = await cli(["inference","run"],request(),{HCODE_INFERENCE_USAGE:"cache"});
+  expect(detailed.usage).toEqual({input:120,output:8,cachedInput:96});
+  expect(readFileSync(marker,"utf8")).toBe("11");
+},15000);
+
+it("仅显式协商后返回前文能力，给模型的背景不带原文、标识或自由指令",async()=>{
+  const {home,analysis,cli} = await setup();
+  const {revision} = await analysis.enable({source:"codex",selection:"demo"});
+  const env = {HCODE_INFERENCE_CONTEXT:"1"};
+  const status = ["inference","status"];
+  expect(await cli(status)).not.toHaveProperty("contextVersion");
+  expect(await cli(status,undefined,env)).toMatchObject({contextVersion:1,revision});
+  const context = {analyzedCount:2,issue:true,important:false,last:{category:"bug",needsReply:true,candidate:true}};
+  const evidence = [{id:"m1",text:"已解决"}];
+  const send = (prior:object) => cli(["inference","run"],{revision, request:{
+    version:1,requestId:randomUUID(),purpose:"classify",schema:"triage-probe.v1",evidence,context:prior,maxOutputTokens:256}},env);
+  const marker = join(home,"input");
+  const result = {category:"bug",candidate:false,needsReply:false,evidenceIds:["m1"]};
+  const frames = [
+    {type:"item.completed",item:{type:"agent_message",text:JSON.stringify(result)}},
+    {type:"turn.completed",usage:{input_tokens:10,output_tokens:6}},
+  ].map(row=>JSON.stringify(row)).join("\n");
+  writeFileSync(join(home,"model"), [
+    "#!"+process.execPath,'const fs=require("node:fs");',
+    'fs.writeFileSync('+JSON.stringify(marker)+',fs.readFileSync(0),{flag:"wx"});console.log('+JSON.stringify(frames)+');',
+  ].join("\n"),{mode:0o700});
+  for (const invalid of [{...context,text:"旧消息"},{...context,analyzedCount:0},
+    {...context,last:{...context.last,evidenceIds:["m1"]}},{...context,issue:"false"}]) {
+    expect(await send(invalid)).toMatchObject({ok:false,code:"invalid_request"});
+  }
+  expect(await send(context)).toMatchObject({ok:true,result});
+  const input = readFileSync(marker,"utf8");
+  expect(input).toContain("仅作背景");
+  expect(JSON.parse(input.trim().split("\n").at(-1)!)).toEqual({context,evidence});
+},15000);

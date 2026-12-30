@@ -105,10 +105,10 @@ export class InferenceHost {
     const auth = this.active;
     if (!auth) return failure("unauthorized");
     return this.dispatch(auth.status.revision, { ...request, token: auth.token },
-      AbortSignal.any([signal, auth.cancelled.signal]));
+      AbortSignal.any([signal, auth.cancelled.signal]), true);
   }
 
-  private async dispatch(revision: string, raw: unknown, signal: AbortSignal) {
+  private async dispatch(revision: string, raw: unknown, signal: AbortSignal, local = false) {
     const parsed = requestSchema.safeParse(raw);
     if (!parsed.success) return failure("invalid_request");
     const auth = this.active;
@@ -116,14 +116,15 @@ export class InferenceHost {
     if (!auth || auth.status.revision !== revision || !matchesToken(input.token, auth.token)) return failure("unauthorized");
     if (input.op !== "run") {
       return { ok: true, version: 1, profile: "gworkloop", revision, model: auth.model,
-        purpose: "classify", remaining: null };
+        purpose: "classify", remaining: null, ...(local && input.contextVersion && { contextVersion: 1 }) };
     }
+    if (!local && input.request.context) return failure("invalid_request");
     if (input.revision !== revision) return failure("unauthorized");
-    return this.run(auth, input.request, signal);
+    return this.run(auth, input.request, signal, input.usageDetails === true);
   }
 
   /** 调用前登记请求，防止相同请求在成功、取消或失败后被重复派发。 */
-  private async run(auth: Authorization, request: Probe, signal: AbortSignal) {
+  private async run(auth: Authorization, request: Probe, signal: AbortSignal, detailed: boolean) {
     const id = request.requestId.toLowerCase();
     if (auth.used.has(id)) return failure("duplicate");
     if (auth.busy) return failure("busy");
@@ -136,7 +137,10 @@ export class InferenceHost {
       const response = await classify(route, request, signal);
       if (this.active !== auth || signal.aborted) return failure("cancelled");
       if (!response.ok) return response;
-      return { ...response, version: 1, requestId: request.requestId, revision: auth.status.revision,
+      // v1 旧客户端严格校验字段。仅主动请求明细的客户端可以看到渠道提供的缓存分项。
+      const usage = response.usage;
+      return { ...response, usage: detailed || !usage ? usage : { input: usage.input, output: usage.output },
+        version: 1, requestId: request.requestId, revision: auth.status.revision,
         model: auth.model, elapsedMs: Math.round(performance.now() - start) };
     } finally {
       auth.busy = false;
