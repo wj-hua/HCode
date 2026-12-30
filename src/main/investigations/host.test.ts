@@ -13,7 +13,7 @@ const native = vi.hoisted(() => ({
   instance: null as EventEmitter | null,
   requests: [] as { method: string; params: Record<string, unknown> }[],
   responses: [] as { id: number | string; result: unknown }[],
-  modelAvailable: true, threads: 0, turns: 0, cwd: "", hold: "", release: undefined as (() => void) | undefined, fail: "",
+  modelAvailable: true, efforts: ["low", "high"], threads: 0, turns: 0, cwd: "", hold: "", release: undefined as (() => void) | undefined, fail: "",
 }));
 vi.mock("../agents/codex/appServerClient.js", () => ({
   AppServerClient: class extends EventEmitter {
@@ -23,7 +23,8 @@ vi.mock("../agents/codex/appServerClient.js", () => ({
     async call(method: string) {
       if (method === "model/list") return { data: [
         { model: "global", displayName: "全局", isDefault: true },
-        { model: "coding", displayName: "编码", hidden: !native.modelAvailable },
+        { model: "coding", displayName: "编码", hidden: !native.modelAvailable,
+          supportedReasoningEfforts: native.efforts.map(reasoningEffort => ({ reasoningEffort })) },
         { model: "hidden", hidden: true },
       ] };
       return { data: [], nextCursor: null };
@@ -105,7 +106,8 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "hcg-"));
   project = join(root, "project");
   mkdirSync(project);
-  Object.assign(native, { requests: [], responses: [], modelAvailable: true, threads: 0, turns: 0, cwd: project, hold: "", release: undefined, fail: "" });
+  Object.assign(native, { requests: [], responses: [], modelAvailable: true, efforts: ["low", "high"],
+    threads: 0, turns: 0, cwd: project, hold: "", release: undefined, fail: "" });
   vi.spyOn(console, "warn").mockImplementation(() => {});
   context = createHost(root);
 });
@@ -175,6 +177,20 @@ it("启用前重新核对已缓存的模型，不能授权已下线的模型", a
   expect(native.requests).toEqual([]);
 });
 
+it("启用时按当前编码模型核对推理强度，拒绝失效档位且不回退到默认值", async () => {
+  const config = { source: "codex", model: "coding", allowFix: false, effort: "high" };
+  const grant = await context.host.enable(config);
+  expect(context.host.status()?.effort).toBe("high");
+  expect(await exchange(grant, { version: 1, token: grant.token, op: "status" })).not.toHaveProperty("effort");
+  expect(await exchange(grant, sendBody(grant, { effort: "low" }))).toEqual(failure("invalid_request"));
+  native.efforts = ["low"];
+  await expect(context.host.enable(config)).rejects.toThrow("推理强度");
+  expect(context.host.status()).toBeNull();
+  for (const effort of ["", " low ", null, 1]) await expect(context.host.enable({ ...config, effort })).rejects.toThrow();
+  await expect(context.host.enable({ ...config, model: "global", effort: "low" })).rejects.toThrow("推理强度");
+  expect(native.requests).toHaveLength(0);
+});
+
 it("模型目录不可用或核对时撤权不创建可用授权", async () => {
   const catalog = vi.spyOn(context.agents.get("codex"), "listModels");
   catalog.mockResolvedValueOnce([{ value: "", label: "默认模型" }]);
@@ -202,6 +218,7 @@ it("以强制只读发送一次，立即返回 running，完成后回查原生�
   expect(methods("thread/start")[0]!.params).toMatchObject({ cwd: project, sandbox: "read-only", model: "coding" });
   expect(methods("thread/start")[0]!.params).not.toHaveProperty("dynamicTools");
   expect(methods("turn/start")[0]!.params).toMatchObject({ model: "coding", sandboxPolicy: { type: "readOnly", networkAccess: false } });
+  expect(methods("turn/start")[0]!.params).not.toHaveProperty("effort");
   expect(await context.agents.allSessions()).toEqual([expect.objectContaining({ id: "thread-1", projectPath: project, title: "排查登录失败" })]);
   complete();
   expect(await finished(grant, body.requestId)).toEqual({ ...base, state: "succeeded", sessionId: "thread-1", summary: REPLY_TEXT });
@@ -209,8 +226,8 @@ it("以强制只读发送一次，立即返回 running，完成后回查原生�
   expect(native.turns).toBe(1);
 });
 
-it("只续接同一授权内同策略已成功的会话，新授权不继承", async () => {
-  const grant = await enable(true);
+it("只续接同一授权内同策略已成功的会话，保留推理强度，新授权不继承", async () => {
+  const grant = await context.host.enable({ source: "codex", model: "coding", allowFix: true, effort: "high" });
   const first = sendBody(grant);
   await exchange(grant, first);
   await started(1);
@@ -226,6 +243,7 @@ it("只续接同一授权内同策略已成功的会话，新授权不继承", a
   expect(methods("thread/resume")).toHaveLength(1);
   expect(methods("thread/resume")[0]!.params).not.toHaveProperty("model");
   expect(methods("turn/start")[1]!.params).not.toHaveProperty("model");
+  expect(methods("turn/start").map(request => request.params.effort)).toEqual(["high", "high"]);
   expect(methods("thread/resume")[0]!.params).toMatchObject({ threadId: "thread-1", sandbox: "read-only" });
   complete();
   expect(await finished(grant, next.requestId)).toMatchObject({ state: "succeeded", sessionId: "thread-1" });
@@ -488,7 +506,7 @@ function installProvider(source: "claude" | "agy", version = "1.4.3") {
   const model = source === "agy" ? "gemini-test" : "sonnet";
   const reply = { sessionId, source, acknowledged: true };
   provider.getStatus = async () => ({ found: true, kind: source, path: "/mock", version });
-  provider.listModels = async () => [{ value: model, label: "可选模型" }, { value: "foreign", label: "其他" }];
+  provider.listModels = async () => [{ value: model, label: "可选模型", efforts: ["low", "high"] }, { value: "foreign", label: "其他" }];
   provider.send = async params => {
     calls.push(params);
     if (reply.acknowledged) await params.onNativeSession!(sessionId);
@@ -499,15 +517,15 @@ function installProvider(source: "claude" | "agy", version = "1.4.3") {
   return { calls, reply, model, sessionId };
 }
 
-it.each(["claude", "agy"] as const)("%s 复用只读研究工具、按原项目与模型续接，接受没有原生回合号的可信结果", async source => {
+it.each(["claude", "agy"] as const)("%s 复用只读研究工具、按原项目、模型和推理强度续接，接受没有原生回合号的可信结果", async source => {
   const { model, calls, sessionId } = installProvider(source);
-  const grant = await context.host.enable({ source, model, allowFix: false });
-  expect(context.host.status()).toMatchObject({ source, model });
+  const grant = await context.host.enable({ source, model, allowFix: false, effort: "low" });
+  expect(context.host.status()).toMatchObject({ source, model, effort: "low" });
   for (const resumeSessionId of [undefined, sessionId]) {
     const request = sendBody(grant, { resumeSessionId });
     expect(await exchange(grant, request)).toMatchObject({ state: "running" });
     expect(await finished(grant, request.requestId)).toMatchObject({ state: "succeeded", sessionId, summary: "已排查" });
-    expect(calls.at(-1)).toMatchObject({ agent: source, model, projectPath: project,
+    expect(calls.at(-1)).toMatchObject({ agent: source, model, effort: "low", projectPath: project,
       permissionMode: "default", research: { root: project } });
     expect(calls.at(-1)?.resumeSessionId).toBe(resumeSessionId);
     expect(calls.at(-1)?.hosted).toBeUndefined();

@@ -91,7 +91,7 @@ const NAV_ITEMS: NavItem[] = [
 const TAB_KEYWORDS: Record<SettingsTab, string[]> = {
   general: ["通用", "常规", "外观", "主题", "浅色", "深色", "暗色", "模式", "编程", "办公", "语言", "中文", "英文", "壁纸", "背景", "模糊", "蒙层", "系统", "休眠", "睡眠", "标签", "标签页", "恢复", "启动", "theme", "wallpaper", "blur", "sleep", "tab", "restore"],
   agents: ["插件", "桥接", "插件地址", "dsh", "api", "渠道", "deepseek", "harness", "模型", "额度", "出口", "ip", "自动刷新", "轮询", "cli", "agent", "claude", "codex", "antigravity", "gemini", "权限", "路径", "版本", "思考", "委派", "effort", "model", "path", "delegation"],
-  gworkloop: ["gworkloop", "轻量分析", "轻逻辑", "编码重任务", "模型", "推理", "分类", "排查", "授权", "修复", "编码来源", "分析来源", "codex", "claude", "agy", "gemini", "antigravity", "cli", "api"],
+  gworkloop: ["gworkloop", "轻量分析", "轻逻辑", "编码重任务", "模型", "推理强度", "思考强度", "effort", "分类", "排查", "授权", "修复", "编码来源", "分析来源", "codex", "claude", "agy", "gemini", "antigravity", "cli", "api"],
   api: ["api", "模型", "提供商", "渠道", "密钥", "第三方", "自定义", "openai", "gemini", "anthropic", "deepseek"],
   memory: ["记忆", "全局", "项目", "memory"],
   notifications: ["通知", "桌面", "微信", "weixin", "wechat", "声音", "提示音", "潇", "试听", "音频", "静音", "sound", "notify", "子会话", "委派", "协作", "subsession"],

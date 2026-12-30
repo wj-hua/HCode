@@ -2,10 +2,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CODING_SOURCES, INFERENCE_SOURCES, type WorkLoopCodingSource } from "@hcode/shared/inference";
-import { hasApiModel } from "./ApiModelOptions";
+import { CODING_SOURCES, INFERENCE_SOURCES, isWorkLoopEffort, type WorkLoopCodingSource } from "@hcode/shared/inference";
+import { apiModelSelection, hasApiModel } from "./ApiModelOptions";
 import { presetDraft } from "./apiModelDraft";
-import { useWorkLoopModel, useWorkLoopSource, type WorkLoopTask } from "./useWorkLoopModel";
+import { useWorkLoopEffort, useWorkLoopModel, useWorkLoopSource, type WorkLoopTask } from "./useWorkLoopModel";
 
 const storage = new Map<string, string>();
 beforeEach(() => {
@@ -33,6 +33,56 @@ const coding = () => renderChoice(() => useWorkLoopSource("coding", CODING_SOURC
 const analysis = () => renderChoice(() => useWorkLoopSource("analysis", INFERENCE_SOURCES));
 const model = (task: WorkLoopTask, source: WorkLoopCodingSource) =>
   renderChoice(() => useWorkLoopModel(task, source, value => value !== "removed"));
+
+const effort = (task: WorkLoopTask, source: WorkLoopCodingSource, id: string, levels = ["low", "medium", "high"]) =>
+  renderChoice(() => useWorkLoopEffort(task, source, id, levels));
+
+it("同一模型的分析和编码分别预选 low 和 high，按任务、工具和模型记忆手选档位", () => {
+  expect(effort("analysis", "codex", "one").value).toBe("low");
+  expect(effort("coding", "codex", "one").value).toBe("high");
+  expect(storage.size).toBe(0);
+  effort("analysis", "codex", "one").select("medium");
+  effort("coding", "codex", "one").select("low");
+  expect(effort("coding", "codex", "one").value).toBe("low");
+  expect(effort("analysis", "codex", "one").value).toBe("medium");
+  expect(effort("analysis", "claude", "one").value).toBe("low");
+  expect(effort("analysis", "codex", "two").value).toBe("low");
+});
+
+it("手动选择跟随默认后不会重置为推荐值，模型没有推荐档位时不擅自选其他强度", () => {
+  effort("coding", "api", "studio/team/pro").select("");
+  expect(effort("coding", "api", "studio/team/pro").value).toBe("");
+  expect(effort("coding", "api", "other/team/pro").value).toBe("high");
+  expect(effort("analysis", "claude", "haiku", []).value).toBe("");
+  expect(effort("coding", "agy", "gemini-test", ["medium", "max"]).value).toBe("");
+});
+
+it("旧档位消失时要求确认新的选择，不能在刷新时悄悄改档", () => {
+  effort("coding", "codex", "one").select("medium");
+  const stale = effort("coding", "codex", "one", ["high"]);
+  expect(stale).toMatchObject({ missing: true, warning: expect.stringContaining("推理强度") });
+  expect(effort("coding", "codex", "one", []).missing).toBe(true);
+  stale.select("");
+  expect(effort("coding", "codex", "one", [])).toMatchObject({ missing: false, value: "" });
+});
+
+it("校验所选模型的档位，CLI 不接受控制字符或参数，API 保留已声明的自定义值", () => {
+  expect(isWorkLoopEffort("codex", ["persistent"], "persistent")).toBe(true);
+  expect(isWorkLoopEffort("api", ["custom:1"], "custom:1")).toBe(true);
+  expect(isWorkLoopEffort("api", [], "high")).toBe(false);
+  for (const value of ["", "--help", "high\nfoo", "x=1", " low"]) {
+    expect(isWorkLoopEffort("claude", [value], value)).toBe(false);
+  }
+});
+
+it("自定义 API 读取具体模型的覆盖项，显式空档位不能回退到渠道默认", () => {
+  const channels = [{ ...presetDraft(""), id: "studio", models: ["team/pro", "fast", "basic"], efforts: ["low"],
+    options: [{ id: "team/pro", efforts: ["high"] }, { id: "basic", efforts: [] }] }];
+  expect(apiModelSelection(channels, "studio/team/pro")?.efforts).toEqual(["high"]);
+  expect(apiModelSelection(channels, "studio/fast")?.efforts).toEqual(["low"]);
+  expect(apiModelSelection(channels, "studio/basic")?.efforts).toEqual([]);
+  expect(apiModelSelection(channels, "studio/pro")).toBeUndefined();
+});
 
 it("旧编码偏好只预选 Codex，切到其他来源后不串用模型", () => {
   storage.set("hcode.gworkloop.codingModel", "old-model");

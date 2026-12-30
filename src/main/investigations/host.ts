@@ -12,6 +12,7 @@ const configSchema = z.strictObject({
   source: z.enum(Object.keys(CODING_SOURCES) as WorkLoopCodingSource[]),
   allowFix: z.boolean(),
   model: z.string().trim().min(1),
+  effort: z.string().min(1).optional(),
 });
 
 // 传输层失败也只能返回本协议的错误码。
@@ -91,7 +92,7 @@ export class InvestigationHost {
     previous?.close();
   }
 
-  /** 每次显式授权只绑定模型和修复能力，并轮换路径、版本和令牌。失败不会恢复上一次授权。 */
+  /** 每次显式授权绑定模型、推理强度和修复能力，并轮换路径、版本和令牌。失败不会恢复上一次授权。 */
   async enable(input: unknown): Promise<InvestigationGrant> {
     this.revoke();
     const generation = this.generation;
@@ -176,10 +177,11 @@ export class InvestigationHost {
 
   /** 连接在受理后即关闭，回合在后台推进，结果只写入回执供 get 查询。 */
   private async track(auth: Authorization, task: RunningTask, input: SendRequest, receipt: Receipt) {
+    const { source, model, effort } = auth.status;
     const { policy, text, resumeSessionId, projectPath } = input;
     const { project, controller } = task;
     const { sessionKey, ...result } = await this.runner.run({
-      source: auth.status.source, projectPath, projectIdentity: project.identity, model: auth.status.model, policy, text, resumeSessionId,
+      source, model, effort, projectPath, projectIdentity: project.identity, policy, text, resumeSessionId,
     }, controller.signal, sessionId => { receipt.sessionId = sessionId; });
     auth.running = undefined;
     // 即使原生中断与正常完成同时到达，已移除项目也不能重新获得续接资格。

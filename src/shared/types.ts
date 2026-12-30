@@ -22,6 +22,8 @@ export interface ModelOption {
   modelName?: string;
   /** 该模型可选的思考强度（按由低到高排列）；为空表示不支持调节。 */
   efforts?: string[];
+  /** 内置别名的预设档位仅供普通交互使用，尚未由当前账号的模型目录确认。 */
+  presetEfforts?: true;
 }
 
 export interface SlashCommandOption {

@@ -64,9 +64,9 @@ export const AGENTS: Record<AgentKind, AgentDescriptor> = {
       },
     ],
     models: [
-      { value: "", label: "默认模型", efforts: CLAUDE_EFFORTS },
-      { value: "opus", label: "Opus", efforts: CLAUDE_EFFORTS },
-      { value: "sonnet", label: "Sonnet", efforts: CLAUDE_EFFORTS },
+      { value: "", label: "默认模型", efforts: CLAUDE_EFFORTS, presetEfforts: true },
+      { value: "opus", label: "Opus", efforts: CLAUDE_EFFORTS, presetEfforts: true },
+      { value: "sonnet", label: "Sonnet", efforts: CLAUDE_EFFORTS, presetEfforts: true },
       { value: "haiku", label: "Haiku" },
     ],
     fork: true,

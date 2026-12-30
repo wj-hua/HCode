@@ -78,3 +78,16 @@ it("Claude 登记失败不能启动 SDK，身份不符的结果不能报成功",
   await agent.send({ ...request(), onNativeSession: async () => {} });
   await vi.waitFor(() => expect(outcomes[0]).toMatchObject({ outcome: "failed", text: "" }));
 });
+
+it("SDK 目录不可用时保留普通会话的内置选项，但不将预设当成已确认的推理档位", async () => {
+  sdk.query.mockReturnValue({ supportedModels: async () => [], close: vi.fn() });
+  const fallback = (await agent.listModels(true)).find(model => model.value === "opus");
+  expect(fallback?.efforts).toContain("high");
+  expect(fallback?.presetEfforts).toBe(true);
+  sdk.query.mockReturnValue({
+    supportedModels: async () => [{ value: "opus", displayName: "Opus", supportedEffortLevels: ["low"] }], close: vi.fn(),
+  });
+  const live = (await agent.listModels(true)).find(model => model.value === "opus");
+  expect(live?.efforts).toEqual(["low"]);
+  expect(live?.presetEfforts).toBeUndefined();
+});

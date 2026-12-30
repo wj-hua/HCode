@@ -19,7 +19,11 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "hcl-"));
   executable = join(root, "mock");
   const getStatus = async () => ({ kind: "codex" as const, found: true, path: executable, version: "test" });
-  const listModels = async () => [{ value: "tiny", label: "轻量" }, { value: "--help", label: "异常项" }];
+  const listModels = async (refresh?: boolean) => [
+    { value: "tiny", label: "轻量", efforts: refresh ? ["low", "high", "--help"] : ["removed"] },
+    { value: "preset", label: "静态别名", efforts: ["high"], presetEfforts: true as const },
+    { value: "basic", label: "固定强度" }, { value: "--help", label: "异常项" },
+  ];
   const cli = { getStatus, listModels };
   host = new InferenceHost(channels, root, {
     codex: cli, claude: cli,
@@ -61,6 +65,40 @@ function mock(output: unknown[], flags: string[] = [], end = "") {
 
 const answer = {type:"item.completed",item:{type:"agent_message",text:JSON.stringify(result)}};
 const finished = {type:"turn.completed",usage:{input_tokens:18,cached_input_tokens:10,output_tokens:7}};
+
+it.each(["codex", "claude"] as const)("%s 按本次桌面授权传入强度，重新启用跟随默认时不再传递", async source => {
+  const output = source === "codex" ? [answer, finished] : [
+    { type: "result", subtype: "success", is_error: false, result: JSON.stringify(result) },
+  ];
+  const effort = source === "codex" ? "low" : "high";
+  const [flag, value] = source === "codex" ? ["-c", 'model_reasoning_effort="low"'] : ["--effort", "high"];
+  const marker = join(root, "arguments");
+  const args = (): string[] => JSON.parse(readFileSync(marker, "utf8"));
+  mock(output, [], 'fs.writeFileSync(' + JSON.stringify(marker) + ',JSON.stringify(args));');
+  const config = { source, selection: "tiny" };
+  const auth = await host.enable({ ...config, effort });
+  expect(auth.effort).toBe(effort);
+  expect(host.status()?.effort).toBe(effort);
+  expect(await run(auth)).toMatchObject({ ok: true, result });
+  const received = args();
+  expect(received.some((arg, index) => arg === flag && received[index + 1] === value)).toBe(true);
+
+  const next = await host.enable(config);
+  expect(host.status()?.effort).toBeUndefined();
+  expect(await run(next)).toMatchObject({ ok: true, result });
+  expect(args().some(arg => arg === "--effort" || arg.startsWith("model_reasoning_effort="))).toBe(false);
+});
+
+it("只接受刷新后所选 CLI 模型支持的安全档位，不回退默认值", async () => {
+  for (const source of ["codex", "claude"]) {
+    for (const effort of ["removed", " high", "--help", "", null]) {
+      await expect(host.enable({ source, selection: "tiny", effort })).rejects.toThrow();
+    }
+    await expect(host.enable({ source, selection: "basic", effort: "low" })).rejects.toThrow();
+    await expect(host.enable({ source, selection: "preset", effort: "high" })).rejects.toThrow();
+    expect(host.status()).toBeNull();
+  }
+});
 
 it("Codex 临时分类不读取 API，缓存输入不重复累计，修改同名 API 渠道不撤销 CLI", async () => {
   mock([{type:"thread.started"}, {type:"turn.started"}, answer, finished],

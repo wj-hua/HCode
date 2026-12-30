@@ -12,7 +12,7 @@ const instructions = [
   "evidenceIds 是支撑判断的非空字符串数组，只引用输入中的短 ID，按输入顺序且不得重复。",
 ].join("\n");
 
-type Route = Pick<ApiTurn, "channel" | "model">;
+type Route = Pick<ApiTurn, "channel" | "model" | "effort">;
 
 const MAX_RESULT_LENGTH = 4096;
 

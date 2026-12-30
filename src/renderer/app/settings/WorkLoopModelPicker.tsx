@@ -3,12 +3,13 @@ import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button.js";
 import type { ApiChannel } from "@hcode/shared/apiChannels";
 import {
-  WORKLOOP_CLI_SOURCES, isCliAnalysisModel, isWorkLoopModel, type WorkLoopCodingSource, type WorkLoopCli,
+  WORKLOOP_CLI_SOURCES, isCliAnalysisModel, isWorkLoopModel, workLoopEfforts, type WorkLoopCodingSource, type WorkLoopCli,
 } from "@hcode/shared/inference";
 import { hcode } from "../bridge";
 import { useAppStore } from "../store/appStore";
 import { useWorkLoopModel, useWorkLoopSource, type WorkLoopTask } from "./useWorkLoopModel";
-import { ApiModelOptions, hasApiModel } from "./ApiModelOptions";
+import { ApiModelOptions, apiModelSelection, hasApiModel } from "./ApiModelOptions";
+import { WorkLoopEffort } from "./WorkLoopEffort";
 import { apiField } from "./apiModelDraft";
 import { grantAction } from "./LocalGrant";
 
@@ -17,16 +18,16 @@ export function WorkLoopModelPicker<Source extends WorkLoopCodingSource>({ task,
   task: WorkLoopTask;
   sources: Record<Source, string>;
   pending: boolean;
-  children: (source: Source, selection: string) => ReactNode;
+  children: (source: Source, selection: string, effort?: string) => ReactNode;
 }) {
   const choice = useWorkLoopSource(task, sources);
   const warningId = useId();
   const source = choice.value;
   const label = task === "analysis" ? "轻量分析模型" : "编码模型";
-  const actions = (selection: string) => source && children(source, selection);
+  const actions = (selection: string, effort?: string) => source && children(source, selection, effort);
   return (
     <div className="flex flex-wrap items-start gap-3">
-      <div className="min-w-0 flex-[1_1_10rem] space-y-1">
+      <div className="min-w-0 flex-[1_1_8.5rem] space-y-1">
         <label className="block space-y-1">
           <span>{task === "analysis" ? "分析来源" : "编码来源"}</span>
           <select className={apiField} value={source} disabled={pending}
@@ -53,13 +54,14 @@ interface ModelProps {
   task: WorkLoopTask;
   label: string;
   pending: boolean;
-  actions: (selection: string) => ReactNode;
+  actions: (selection: string, effort?: string) => ReactNode;
 }
 
 /** 加载或刷新异常时禁止沿用旧目录启用，保留重试入口和可读提示。 */
-function ModelField({ label, actions, choice, disabled, placeholder, warning, action, children }: {
-  label: string;
-  actions: ModelProps["actions"];
+function ModelField({ task, source, label, actions, choice, efforts, disabled, placeholder, warning, action, children }:
+    Omit<ModelProps, "pending"> & {
+  source: WorkLoopCodingSource;
+  efforts?: string[];
   choice: ReturnType<typeof useWorkLoopModel>;
   disabled: boolean;
   placeholder: string;
@@ -70,21 +72,19 @@ function ModelField({ label, actions, choice, disabled, placeholder, warning, ac
   const warningId = useId();
   return (
     <>
-      <div className="min-w-0 flex-[2_1_15rem] space-y-1">
-        <div className="flex items-end gap-2">
-          <label className="min-w-0 flex-1 space-y-1">
-            <span>{label}</span>
-            <select className={apiField} value={choice.value} disabled={disabled}
-              aria-describedby={warning ? warningId : undefined} onChange={event => choice.select(event.target.value)}>
-              <option value="">{placeholder}</option>
-              {children}
-            </select>
-          </label>
-          {action}
-        </div>
+      <div className="min-w-0 flex-[2_1_11rem] space-y-1">
+        <label className="block space-y-1">
+          <span>{label}</span>
+          <select className={apiField} value={choice.value} disabled={disabled}
+            aria-describedby={warning ? warningId : undefined} onChange={event => choice.select(event.target.value)}>
+            <option value="">{placeholder}</option>
+            {children}
+          </select>
+        </label>
         {warning && <p id={warningId} role="alert" className="text-destructive">{warning}</p>}
       </div>
-      {actions(disabled ? "" : choice.value)}
+      <WorkLoopEffort key={choice.value} task={task} source={source} model={choice.value} efforts={efforts}
+        disabled={disabled} action={action} actions={actions} />
     </>
   );
 }
@@ -108,7 +108,8 @@ function CliModelField({ task, kind, label, pending, actions }: ModelProps & { k
       aria-label={"刷新" + label + "列表"} onClick={() => void loadModels(kind, true)}>刷新模型</Button>
   );
   return (
-    <ModelField label={label} actions={actions} choice={choice} disabled={pending || busy || unavailable}
+    <ModelField task={task} source={kind} label={label} actions={actions} choice={choice} disabled={pending || busy || unavailable}
+      efforts={workLoopEfforts(options.find(option => option.value === choice.value))}
       placeholder={busy ? "正在读取模型…" : "请选择模型"} warning={busy ? "" : warning} action={refresh}>
       {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
     </ModelField>
@@ -145,7 +146,8 @@ function ApiModelField({ task, label, pending, actions }: ModelProps) {
     : <Button type="button" size="sm" variant="outline" className={grantAction} disabled={pending}
         onClick={() => useAppStore.getState().setSettingsOpen(true, "api")}>管理模型提供商</Button>;
   return (
-    <ModelField label={label} actions={actions} choice={choice} disabled={pending || !hasModels}
+    <ModelField task={task} source="api" label={label} actions={actions} choice={choice} disabled={pending || !hasModels}
+      efforts={apiModelSelection(channels ?? [], choice.value)?.efforts}
       placeholder={channels ? placeholder : empty} warning={channels ? choice.warning : warning} action={manage}>
       <ApiModelOptions channels={channels ?? []} />
     </ModelField>

@@ -1,7 +1,10 @@
-// GWorkLoop 授权只在主进程内存中存活。每次启用独占一个监听器、令牌、去重集合和模型选择。
+// GWorkLoop 授权只在主进程内存中存活。每次启用独占监听器、令牌和去重集合，绑定所选模型与推理强度。
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { INFERENCE_SOURCES, isCliAnalysisModel, type InferenceGrant, type InferenceStatus } from "../../shared/inference.js";
+import { modelConfig } from "../../shared/apiChannels.js";
+import {
+  INFERENCE_SOURCES, isCliAnalysisModel, isWorkLoopEffort, type InferenceConfig, type InferenceGrant, type InferenceStatus,
+} from "../../shared/inference.js";
 import type { ChannelStore } from "../agents/api/channels.js";
 import { cliRoute, type CliRoute, type CliRuntime } from "./cli.js";
 import { classify } from "./classify.js";
@@ -12,6 +15,7 @@ import { issueToken, matchesToken } from "../util/localCredential.js";
 const configSchema = z.strictObject({
   selection: z.string().min(1).max(230),
   source: z.enum(Object.keys(INFERENCE_SOURCES) as InferenceStatus["source"][]),
+  effort: z.string().min(1).optional(),
 });
 
 interface Authorization {
@@ -35,6 +39,15 @@ export class InferenceHost {
     return this.active ? { ...this.active.status } : null;
   }
 
+  /** 授权和发起请求时按同一模型的有效配置核对档位。渠道密钥仅当次使用，不随授权缓存。 */
+  private apiRoute({ selection, effort }: InferenceConfig) {
+    const { channel, model } = this.channels.resolve(selection);
+    if (effort !== undefined && !isWorkLoopEffort("api", modelConfig(channel, model).efforts, effort)) {
+      throw new Error("所选 API 模型不支持该推理强度");
+    }
+    return { channel, model, effort };
+  }
+
   /** 切换执行程序不应把现有授权转给新的 CLI。 */
   revokeCli(source: CliRoute["source"]) {
     if (!this.active || this.active.status.source === source) this.revoke();
@@ -56,16 +69,16 @@ export class InferenceHost {
     const config = configSchema.safeParse(input);
     if (!config.success) throw new Error("请选择轻量分析来源与模型");
     try {
-      const { selection, source } = config.data;
+      const { selection, source, effort } = config.data;
       let cli: CliRoute | undefined;
       let model: string;
       if (source === "api") {
-        model = this.channels.resolve(selection).model;
+        model = this.apiRoute(config.data).model;
       } else {
         if (!isCliAnalysisModel(source, selection)) throw new Error("无效的 CLI 模型");
         model = source + "/" + selection;
         if (!this.runtime) throw new Error("未接入 CLI");
-        cli = await cliRoute(this.runtime, source, selection);
+        cli = await cliRoute(this.runtime, source, selection, effort);
         if (generation !== this.generation) throw new Error("启用已取消");
       }
       const revision = randomUUID();
@@ -77,11 +90,11 @@ export class InferenceHost {
         listener.close();
         throw new Error("授权已变更");
       }
-      const status = { source, selection, revision, socket: listener.socket };
+      const status = { ...config.data, revision, socket: listener.socket };
       this.active = { status, token, model, cli, used: new Set(), busy: false, close: listener.close };
       return { ...status, token };
     } catch {
-      throw new Error("无法启用推理，请检查模型来源和 Unix socket 权限");
+      throw new Error("无法启用推理，请检查模型来源、推理强度和 Unix socket 权限");
     }
   }
 
@@ -104,7 +117,7 @@ export class InferenceHost {
     const id = request.requestId.toLowerCase();
     if (auth.used.has(id)) return failure("duplicate");
     if (auth.busy) return failure("busy");
-    const route = auth.cli ?? this.channels.resolve(auth.status.selection);
+    const route = auth.cli ?? this.apiRoute(auth.status);
     if (!auth.cli && route.model !== auth.model) return failure("unavailable");
     auth.used.add(id);
     auth.busy = true;

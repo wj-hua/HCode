@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { AgentProvider } from "../agents/types.js";
-import type { InferenceSource } from "../../shared/inference.js";
+import { isWorkLoopEffort, workLoopEfforts, type InferenceSource } from "../../shared/inference.js";
 import { ApiStreamError } from "../agents/api/client.js";
 import { usageSchema } from "./protocol.js";
 
@@ -14,7 +14,7 @@ type Provider = Pick<AgentProvider, "getStatus" | "listModels">;
 export type CliRuntime = Record<Cli, Provider> & {
   env(): Record<string, string>;
 };
-export interface CliRoute { source: Cli; model: string; path: string; env: Record<string, string> }
+export interface CliRoute { source: Cli; model: string; effort?: string; path: string; env: Record<string, string> }
 interface Launch {
   args: string[];
   cwd: string;
@@ -27,25 +27,28 @@ const usage = z.object({
 });
 const invalid = () => new ApiStreamError("CLI 分类回执无效");
 
-/** 只有桌面已安装且在目录可选的模型才能启用。仅传递 CLI 登录、网络与运行环境，不传宿主令牌和 API 密钥。 */
-export async function cliRoute(runtime: CliRuntime, source: Cli, model: string): Promise<CliRoute> {
+/** 对刷新后的同一模型核对推理强度。仅传递 CLI 登录、网络与运行环境，不传宿主令牌和 API 密钥。 */
+export async function cliRoute(runtime: CliRuntime, source: Cli, model: string, effort?: string): Promise<CliRoute> {
   const provider = runtime[source];
   const status = await provider.getStatus(true);
   if (!status.found || status.error || !status.path || !isAbsolute(status.path)) throw new Error("CLI 不可用");
   const models = await provider.listModels(true);
-  if (!models.some(option => option.value === model)) throw new Error("CLI 模型不可用");
+  const selected = models.find(option => option.value === model);
+  if (!selected) throw new Error("CLI 模型不可用");
+  if (effort !== undefined && !isWorkLoopEffort(source, workLoopEfforts(selected), effort)) throw new Error("CLI 推理强度不可用");
   const keys = ["HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SHELL", "HTTPS_PROXY", "HTTP_PROXY",
     "NO_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"];
   if (source === "codex") keys.push("CODEX_HOME");
   if (source === "claude") keys.push("CLAUDE_CONFIG_DIR");
   const env = Object.fromEntries(Object.entries(runtime.env()).filter(([key]) => keys.includes(key)));
-  return { source, model, path: status.path, env };
+  return { source, model, effort, path: status.path, env };
 }
 
 /** 禁止传入用户工作目录、历史线程和任意参数。CLI 不支持隔离参数时直接失败，不降级重试。 */
 function argumentsFor(route: CliRoute): string[] {
   if (route.source === "claude") {
     return ["--print", "--model", route.model, "--output-format", "json", "--no-session-persistence", "--max-turns", "1",
+      ...(route.effort ? ["--effort", route.effort] : []),
       "--tools", "", "--disallowedTools", "mcp__*", "--strict-mcp-config", "--disable-slash-commands",
       "--setting-sources", "", "--settings", '{"disableAllHooks":true}', "--system-prompt", "按输入中的固定分类规范返回 JSON。"];
   }
@@ -54,6 +57,8 @@ function argumentsFor(route: CliRoute): string[] {
     "features.hooks=false", "features.apps=false", "features.browser_use=false", "features.computer_use=false",
     "features.image_generation=false", 'web_search="disabled"', "project_doc_max_bytes=0", "notify=[]",
   ];
+  // 临时执行不读用户配置。只有明确指定的档位才覆盖 Codex 自身默认值。
+  if (route.effort) settings.push("model_reasoning_effort=" + JSON.stringify(route.effort));
   return ["exec", "--model", route.model, "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
     "--sandbox", "read-only", "--json", ...settings.flatMap(entry => ["-c", entry]), "-"];
 }

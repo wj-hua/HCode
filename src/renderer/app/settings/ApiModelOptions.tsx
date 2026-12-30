@@ -2,8 +2,15 @@
 import { modelConfig, type ApiChannel } from "@hcode/shared/apiChannels";
 
 /** 模型 ID 可以含斜线，按完整的渠道和模型标识匹配，不拆分末段。 */
+export function apiModelSelection(channels: ApiChannel[], selection: string) {
+  for (const channel of channels) {
+    const model = channel.models.find(id => channel.id + "/" + id === selection);
+    if (model) return modelConfig(channel, model);
+  }
+}
+
 export function hasApiModel(channels: ApiChannel[], selection: string) {
-  return channels.some(channel => channel.models.some(id => channel.id + "/" + id === selection));
+  return apiModelSelection(channels, selection) !== undefined;
 }
 
 /** 保留渠道名、渠道 ID 和用户自定义的模型名称。 */

@@ -8,6 +8,7 @@ import type { InvestigationConfig, InvestigationStatus } from "@hcode/shared/inv
 import { hcode } from "../bridge";
 import { useAppStore } from "../store/appStore";
 import { WorkLoopModelPicker } from "./WorkLoopModelPicker";
+import { WorkLoopEffortSummary } from "./WorkLoopEffort";
 import { grantAction, GrantSection, GrantToken, useLocalGrant, type GrantChannels } from "./LocalGrant";
 
 const CHANNELS: GrantChannels<InvestigationConfig, InvestigationStatus> = {
@@ -17,15 +18,16 @@ const CHANNELS: GrantChannels<InvestigationConfig, InvestigationStatus> = {
     return { status, token };
   },
   revoke: () => hcode.invoke("investigation:revoke"),
-  errors: { read: "无法读取排查状态，请重试。", enable: "无法确认启用，请刷新状态并检查编码来源、模型和本机权限。" },
+  errors: { read: "无法读取排查状态，请重试。", enable: "无法确认启用，请刷新状态并检查编码模型、推理强度和本机权限。" },
 };
 
 const API_NOTICE = "所读项目内容会发送至所选 API 渠道。可列目录和读取文件，不能执行命令。";
 
 /** 仅在已经读到 agy 安装信息时提示版本限制，实际启用范围始终由主进程复核。 */
-function GrantForm({ source, model, pending, enable }: {
+function GrantForm({ source, model, effort, pending, enable }: {
   source: WorkLoopCodingSource;
   model: string;
+  effort?: string;
   pending: boolean;
   enable: (config: InvestigationConfig) => void;
 }) {
@@ -48,7 +50,7 @@ function GrantForm({ source, model, pending, enable }: {
           <span>{repairOnly ? "允许修复" : "同时允许修复"}。{fixHint}</span>
         </label>
         <Button type="button" size="sm" className={grantAction} disabled={disabled}
-          onClick={() => enable({ source, allowFix, model })}>启用排查会话</Button>
+          onClick={() => enable({ source, allowFix, model, ...(effort ? { effort } : {}) })}>启用排查会话</Button>
       </div>
     </>
   );
@@ -69,6 +71,7 @@ export function GWorkLoopInvestigation() {
       {view?.enabled && (
         <div key={view.status.revision} className="space-y-2 break-all rounded-lg border border-border/60 bg-surface p-3">
           <p className="font-medium">{CODING_SOURCES[view.status.source]} · {view.status.model}</p>
+          <WorkLoopEffortSummary source={view.status.source} effort={view.status.effort} />
           {view.status.source === "api" && <p>{API_NOTICE}</p>}
           <p>{permissionLabel(view.status)}，仅可续接同一项目内本次启用后成功的会话。</p>
           <p className="select-text font-mono text-ui-xs">Socket 路径 {view.status.socket}</p>
@@ -77,7 +80,9 @@ export function GWorkLoopInvestigation() {
       )}
       {view && !view.enabled && (
         <WorkLoopModelPicker task="coding" sources={CODING_SOURCES} pending={pending}>
-          {(source, model) => <GrantForm source={source} model={model} pending={pending} enable={config => void change(config)} />}
+          {(source, model, effort) => (
+            <GrantForm source={source} model={model} effort={effort} pending={pending} enable={config => void change(config)} />
+          )}
         </WorkLoopModelPicker>
       )}
     </GrantSection>
