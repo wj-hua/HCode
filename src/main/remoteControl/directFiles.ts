@@ -1,7 +1,7 @@
 // 云节点直传协调器。许可只对当前节点和 HCode 登录有效，生命周期独立于普通附件与 SSH。
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { AUTO_RELAY_LIMIT, type RelayBlock, checkOffset, control, DirectDisconnected, resolveStun, sendControl, type DirectCapability } from "../../shared/directTransfer.js";
+import { AUTO_RELAY_LIMIT, UPLOAD_WINDOW, type RelayBlock, checkOffset, control, DirectDisconnected, resolveStun, sendControl, waitForUploadStop, type DirectCapability } from "../../shared/directTransfer.js";
 import type { RemoteControlSettings } from "../../shared/types.js";
 import type { RemotePolicyContext } from "./policy.js";
 import { openPeer, readOpenFamily } from "./directPeer.js";
@@ -51,7 +51,7 @@ export class DirectFiles {
     const offset = this.offset(entry.target, body.offset);
     await this.switchChannel(entry, probe);
     if ([...this.entries.values()].filter(item => item.peer).length >= 4) return { unavailable: true };
-    return this.connect(entry, openPeer(binary, body.offer, stun), offset, probe);
+    return this.connect(entry, openPeer(binary, body.offer, stun, !!entry.target.destination), offset, probe);
   }
 
   private ticket(owner: Owner, id: unknown) {
@@ -164,7 +164,9 @@ export class DirectFiles {
       offset = this.offset(target, resume.offset);
       entry.relayId = undefined;
     }
-    sendControl(peer, { offset: target.destination ? target.offset : offset, id: target.id, family });
+    // 旧网页忽略新增字段。后台接管与首次连接都在最终断点确定后声明窗口。
+    const uploadWindow = target.destination ? UPLOAD_WINDOW : undefined;
+    sendControl(peer, { offset: target.destination ? target.offset : offset, id: target.id, family, uploadWindow });
     try {
       if (!target.complete) await transferTarget(target, peer, offset, () => {
         this.authorize(entry);
@@ -175,7 +177,8 @@ export class DirectFiles {
       if (peer.connected() && !(error instanceof DirectDisconnected)) {
         sendControl(peer, { failed: true });
         // 等待客户端确认或关闭，让错误帧有机会通过本机适配器发出。
-        await control(peer);
+        if (target.destination) await waitForUploadStop(peer);
+        else await control(peer);
       }
       throw error;
     }

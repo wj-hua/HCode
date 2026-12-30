@@ -2,11 +2,12 @@
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DirectFiles, directCapability } from "../directFiles.js";
 import { CloudRelayTunnel } from "../cloudTunnel.js";
 import { DEFAULT_SETTINGS } from "../../../shared/types.js";
-import { DIRECT_STUN } from "../../../shared/directTransfer.js";
+import * as directPeer from "../directPeer.js";
+import { control, DIRECT_BLOCK, DIRECT_STUN, DirectInbox, packBlock, sendBlocks } from "../../../shared/directTransfer.js";
 
 let root: string;
 let project: string;
@@ -119,4 +120,46 @@ it("下载只读原版本，授权移除和源文件替换会阻止续传", asyn
   await expect(service.block(owner, request)).rejects.toThrow("变化");
   service.revoke(owner.sid);
   await expect(service.block(owner, request)).rejects.toThrow("许可");
+});
+
+it("直连第二块校验失败时丢弃已在途的第三块，续传只认第一块", async () => {
+  const size = DIRECT_BLOCK * 2 + 19;
+  const { id } = await service.request(owner, { action: "prepare", direction: "upload", project, name: "test.bin", size }, "");
+  const incoming = new DirectInbox(true);
+  const replies = new DirectInbox();
+  const channel = { send: (bytes: Uint8Array) => incoming.push(bytes), receive: () => replies.receive() };
+  const closed = Promise.withResolvers<void>();
+  const peer = vi.spyOn(directPeer, "openPeer").mockReturnValue({
+    send: bytes => replies.push(bytes), receive: timeout => incoming.receive(timeout),
+    connected: () => true, close: () => closed.resolve(),
+  });
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    incoming.push(new TextEncoder().encode("answer"));
+    incoming.push(new TextEncoder().encode("open:IPv6"));
+    await service.request(owner, { action: "connect", id, offer: "local" }, "");
+    expect(await control(channel)).toMatchObject({ offset: 0, uploadWindow: 4 });
+    const payload = new Uint8Array(size).fill(33);
+    let frameNumber = 0;
+    const committed = vi.fn();
+    await expect(sendBlocks({ ...channel, send(bytes) {
+      frameNumber++;
+      channel.send(frameNumber === 34 ? new Uint8Array(32) : bytes);
+    } }, size, 0, async (offset, length) => payload.subarray(offset, offset + length), committed, 4))
+      .rejects.toThrow("对端无法继续传输");
+    await closed.promise;
+    expect(committed.mock.calls).toEqual([[DIRECT_BLOCK]]);
+    expect(warning).toHaveBeenCalledWith("云直传未完成", "Error");
+    const resume = await service.request(owner, { action: "relay", id, offset: 0 }, "");
+    expect(resume.offset).toBe(DIRECT_BLOCK);
+    for (let offset = DIRECT_BLOCK; offset < size; offset += DIRECT_BLOCK) {
+      await service.block(owner, { id, offset, relayId: resume.relayId,
+        data: await packBlock(payload.subarray(offset, offset + DIRECT_BLOCK)) });
+    }
+    const final = await service.request(owner, { action: "relay", id, offset: 0 }, "");
+    expect((await readFile(String(final.path))).equals(payload)).toBe(true);
+  } finally {
+    peer.mockRestore();
+    warning.mockRestore();
+  }
 });

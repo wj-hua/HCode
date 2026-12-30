@@ -1,4 +1,4 @@
-// 云直传的有序二进制通道协议。每次只缓存一个块，双方仅从接收端已校验并写入的边界续传。
+// 云直传的有序二进制通道协议。仅文件上传可协商多块窗口，双方仅从接收端已校验并写入的边界续传。
 export type DirectFamily = "IPv6" | "IPv4";
 export class DirectDisconnected extends Error {}
 
@@ -14,6 +14,12 @@ export type ExchangeBlock = (
   onUploadProgress?: (loaded: number, total: number) => void,
 ) => Promise<Uint8Array<ArrayBuffer> | RelayReceipt>;
 const FRAME = 16 * 1024;
+export const UPLOAD_WINDOW = 4;
+const UPLOAD_FRAMES = UPLOAD_WINDOW * (DIRECT_BLOCK / FRAME + 1);
+const SLOW_ACK_MS = 1500;
+const FAST_ACK_MS = 750;
+const READ_TIMEOUT_MS = 25_000;
+const STOPPED = new TextEncoder().encode(JSON.stringify({ stopped: true }));
 export const DIRECT_LIMIT = 8 * 1024 ** 3;
 const STUN_PORT = 3478;
 export const DIRECT_STUN_HOST = "stun.cloudflare.com";
@@ -36,6 +42,9 @@ export type DirectCapability = { nodeId: string; nodeName: string; relay?: true;
 export type Permit = { id: string; size: number; name: string; relay?: true };
 export type DirectPipe = {
   send(data: Uint8Array): void;
+  /** 新版原生桥一次接收摘要和正文，仍按原有帧边界送入数据通道。 */
+  sendBlock?(packet: Uint8Array<ArrayBuffer>): Promise<void>;
+  singleBlock?: boolean;
   receive(timeout?: number): Promise<Uint8Array>;
 };
 
@@ -58,10 +67,21 @@ export async function control(pipe: DirectPipe, timeout?: number): Promise<Recor
   const data = JSON.parse(new TextDecoder().decode(frame));
   if (!data || typeof data !== "object") throw new Error("无效的直传响应");
   if (data.failed === true) {
-    sendControl(pipe, { stopped: true });
+    pipe.send(STOPPED);
     throw new Error("对端无法继续传输，请检查原文件、授权和磁盘空间");
   }
   return data;
+}
+
+// 失败回执之前可能仍有已排队的二进制块。最多丢弃一个窗口，既不写盘也不按 JSON 解析。
+export async function waitForUploadStop(pipe: DirectPipe) {
+  const deadline = performance.now() + READ_TIMEOUT_MS;
+  for (let skipped = 0; skipped <= UPLOAD_FRAMES; skipped++) {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) return;
+    const frame = await pipe.receive(remaining);
+    if (frame.length === STOPPED.length && STOPPED.every((byte, index) => frame[index] === byte)) return;
+  }
 }
 
 async function digest(bytes: Uint8Array<ArrayBuffer>) {
@@ -88,20 +108,42 @@ export async function unpackBlock(packet: Uint8Array<ArrayBuffer>, length: numbe
   return bytes;
 }
 
-/** 发送方等写入确认后才读下一块，限制低速链路上的内存占用。 */
+async function sendBlock(pipe: DirectPipe, bytes: Uint8Array<ArrayBuffer>) {
+  if (pipe.sendBlock) return pipe.sendBlock(await packBlock(bytes));
+  pipe.send(await digest(bytes));
+  for (let start = 0; start < bytes.length; start += FRAME) {
+    pipe.send(bytes.subarray(start, start + FRAME));
+  }
+}
+
+/** 从两块起步，回执变慢时减半，恢复后逐块增大。慢速下保留两块以覆盖回执等待。 */
+function nextWindow(current: number, elapsed: number) {
+  if (elapsed >= SLOW_ACK_MS) return Math.max(2, Math.floor(current / 2));
+  if (elapsed <= FAST_ACK_MS) return Math.min(UPLOAD_WINDOW, current + 1);
+  return current;
+}
+
+/** 只保存未确认块的边界和发送时间。下载、会话资源及旧端使用单块模式。 */
 export async function sendBlocks(pipe: DirectPipe, size: number, offset: number,
   read: (offset: number, length: number) => Promise<Uint8Array<ArrayBuffer>>,
-  committed: (offset: number) => void) {
+  committed: (offset: number) => void, limit = 1) {
   checkOffset(offset, size);
-  while (offset < size) {
-    const length = Math.min(DIRECT_BLOCK, size - offset);
-    const bytes = await read(offset, length);
-    if (bytes.length !== length) throw new Error("原文件已变化");
-    pipe.send(await digest(bytes));
-    for (let start = 0; start < length; start += FRAME) pipe.send(bytes.subarray(start, start + FRAME));
-    offset += length;
-    if ((await control(pipe)).offset !== offset) throw new Error("对端确认位置不一致");
-    committed(offset);
+  const pipelined = limit === UPLOAD_WINDOW && !pipe.singleBlock;
+  const pending: { end: number; sent: number }[] = [];
+  let windowSize = pipelined ? 2 : 1;
+  while (offset < size || pending.length) {
+    while (offset < size && pending.length < windowSize) {
+      const length = Math.min(DIRECT_BLOCK, size - offset);
+      const bytes = await read(offset, length);
+      if (bytes.length !== length) throw new Error("原文件已变化");
+      await sendBlock(pipe, bytes);
+      offset += length;
+      pending.push({ end: offset, sent: performance.now() });
+    }
+    const expected = pending.shift()!;
+    if ((await control(pipe)).offset !== expected.end) throw new Error("对端确认位置不一致");
+    committed(expected.end);
+    if (pipelined) windowSize = nextWindow(windowSize, performance.now() - expected.sent);
   }
 }
 
@@ -127,6 +169,12 @@ export async function receiveBlocks(pipe: DirectPipe, size: number, offset: numb
 
 /** 两端共用的单读者收件箱。超时与对端失联唤醒等待者，限制异常对端积压的帧数。 */
 export class DirectInbox {
+  private readonly capacity: number;
+
+  constructor(upload = false) {
+    this.capacity = upload ? UPLOAD_FRAMES + 3 : DIRECT_BLOCK / FRAME + 4;
+  }
+
   private frames: Uint8Array[] = [];
   private reader?: (frame?: Uint8Array) => void;
   private failure?: Error;
@@ -134,7 +182,7 @@ export class DirectInbox {
   push(data: Uint8Array) {
     if (this.failure) return;
     if (this.reader) this.reader(data);
-    else if (this.frames.length < DIRECT_BLOCK / FRAME + 4) this.frames.push(data);
+    else if (this.frames.length < this.capacity) this.frames.push(data);
     else this.fail(new Error("对端超过传输窗口"));
   }
 
@@ -143,7 +191,7 @@ export class DirectInbox {
     this.reader?.();
   }
 
-  async receive(timeout = 25_000): Promise<Uint8Array> {
+  async receive(timeout = READ_TIMEOUT_MS): Promise<Uint8Array> {
     if (this.failure) throw this.failure;
     const next = this.frames.shift();
     if (next) return next;
