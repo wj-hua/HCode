@@ -85,17 +85,21 @@ export class AgentRegistry {
     return sessions.sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
+  /** 原生索引收录前先登记占位，取得原生 ID 后才会出现在列表。需要立即可见的内部执行可单独调用。 */
+  trackPendingSession(params: Pick<AgentSendParams, "sessionKey" | "agent" | "projectPath" | "text">) {
+    if (this.pendingSessions.has(params.sessionKey)) return;
+    const title = params.text.split("\n").map(line => line.trim()).find(Boolean) || "新会话";
+    const now = Date.now();
+    this.pendingSessions.set(params.sessionKey, {
+      agent: params.agent, projectPath: params.projectPath,
+      title: title.length > 80 ? `${title.slice(0, 80)}…` : title,
+      createdAt: now, updatedAt: now,
+    });
+  }
+
   async send(params: AgentSendParams) {
     // 只补用户发起的新会话；内部研究、委派与历史续聊继续使用原生历史索引。
-    if (!params.resumeSessionId && !params.research && !params.onNativeSession && !this.pendingSessions.has(params.sessionKey)) {
-      const title = params.text.split("\n").map(line => line.trim()).find(Boolean) || "新会话";
-      const now = Date.now();
-      this.pendingSessions.set(params.sessionKey, {
-        agent: params.agent, projectPath: params.projectPath,
-        title: title.length > 80 ? `${title.slice(0, 80)}…` : title,
-        createdAt: now, updatedAt: now,
-      });
-    }
+    if (!params.resumeSessionId && !params.research && !params.onNativeSession) this.trackPendingSession(params);
     try {
       return await this.get(params.agent).send(params);
     } catch (error) {

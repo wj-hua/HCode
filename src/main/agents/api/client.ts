@@ -13,6 +13,7 @@ type Route = ApiChannel & { apiKey: string };
 
 /** 只有本模块生成的固定错误提示可以发回渲染端。 */
 export class ApiRequestError extends Error {}
+export class ApiStreamError extends ApiRequestError {}
 
 export async function discover(channel: Route) {
   const { protocol, apiKey, baseURL } = channel;
@@ -49,6 +50,8 @@ export interface ApiTurn {
   effort?: string;
   messages: ModelMessage[];
   tools?: ToolSet;
+  /** 一次性分类请求只能收紧渠道的输出上限，普通对话沿用渠道配置。 */
+  stateless?: { maxOutputTokens: number };
   signal: AbortSignal;
   onText: (text: string) => void;
   onProgress: (change: ChatProgress) => void;
@@ -149,7 +152,10 @@ async function streamReply(turn: ApiTurn, idle: ModelIdleTimeout): Promise<ChatU
     experimental_onToolCallStart: () => idle.toolStarted(),
     experimental_onToolCallFinish: () => idle.toolFinished(),
     includeRawChunks: protocol === "chat",
-    maxOutputTokens,
+    maxOutputTokens: turn.stateless ? Math.min(turn.stateless.maxOutputTokens, maxOutputTokens ?? Infinity) : maxOutputTokens,
+    // 无会话请求显式关闭 OpenAI 协议的响应存储，其他协议不注入扩展参数。
+    providerOptions: turn.stateless && (protocol === "chat" || protocol === "responses")
+      ? { openai: { store: false } } : undefined,
     model: models[protocol](),
     messages,
     // SDK 默认只跑一步。授权工具后，等工具结果齐全才续跑，直到模型结束、用户停止或模型流空闲超时。
@@ -180,10 +186,10 @@ async function streamReply(turn: ApiTurn, idle: ModelIdleTimeout): Promise<ChatU
       usage.finishStep(stepOutputTokens(protocol, part.usage));
     }
     if (part.type === "finish") {
-      if (part.finishReason !== "stop") throw new ApiRequestError("模型未正常完成（" + part.finishReason + "）");
+      if (part.finishReason !== "stop") throw new ApiStreamError("模型未正常完成（" + part.finishReason + "）");
       const { inputTokens } = part.totalUsage;
       return { inputTokens, outputTokens: usage.total, contextUsedTokens, contextWindowTokens: contextWindow };
     }
   }
-  throw new ApiRequestError("API 连接中断，未收到结束事件");
+  throw new ApiStreamError("API 连接中断，未收到结束事件");
 }

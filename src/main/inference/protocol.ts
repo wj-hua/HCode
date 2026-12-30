@@ -1,0 +1,84 @@
+// Node CLI 和桌面主进程共用的 v1 契约。保持可由 Node 24 直接加载，不依赖 Electron。
+import { z } from "zod";
+
+export const FRAME_BYTES = 64 * 1024;
+// macOS 的 sockaddr_un.sun_path 有 104 字节，末尾需保留空字符。
+export const SOCKET_PATH_BYTES = 103;
+export const DEADLINE_MS = 60_000;
+const version = z.literal(1);
+const profile = z.literal("gworkloop");
+const purpose = z.literal("classify");
+const revision = z.string().min(1).max(128);
+const model = z.string().regex(/^[\w./:+@~-]{1,180}$/);
+const count = z.int().nonnegative();
+const evidenceId = z.string().regex(/^m(?:[1-9]|1[0-9]|20)$/);
+const evidence = z.array(z.strictObject({
+  id: evidenceId,
+  text: z.string().refine(text => text.trim().length > 0 && text.isWellFormed() && [...text].length <= 2000),
+})).min(1).max(20).refine(items => new Set(items.map(item => item.id)).size === items.length &&
+  items.reduce((total, item) => total + [...item.text].length, 0) <= 12000);
+
+export const probeSchema = z.strictObject({
+  version, requestId: z.uuid(), purpose, schema: z.literal("triage-probe.v1"), evidence, maxOutputTokens: z.literal(256),
+});
+export type Probe = z.infer<typeof probeSchema>;
+
+const token = z.string();
+export const requestSchema = z.union([
+  z.strictObject({ version, op: z.enum(["status", "models"]), token }),
+  z.strictObject({ version, op: z.literal("run"), token, profile, revision, request: probeSchema }),
+]);
+
+const errorCode = z.enum(["unauthorized", "invalid_request", "budget", "duplicate", "unavailable",
+  "invalid_response", "timeout", "cancelled", "busy"]);
+export const failureSchema = z.strictObject({ ok: z.literal(false), version, code: errorCode });
+export function failure(code: z.infer<typeof errorCode>) {
+  return { ok: false, version: 1, code } as const;
+}
+export const statusSchema = z.strictObject({
+  ok: z.literal(true), version, profile, revision, model, purpose, remaining: count,
+});
+export const usageSchema = z.strictObject({ input: count, output: count });
+
+/** 只允许本次输入的非空有序子序列，短 ID 的数值顺序不一定是消息顺序。 */
+export function resultSchema(request: Probe) {
+  const ids = request.evidence.map(item => item.id);
+  return z.strictObject({
+    category: z.enum(["bug", "notice", "other"]), needsReply: z.boolean(), candidate: z.boolean(),
+    evidenceIds: z.array(evidenceId).min(1).max(ids.length).refine(references => {
+      let previous = -1;
+      for (const id of references) {
+        const position = ids.indexOf(id);
+        if (position <= previous) return false;
+        previous = position;
+      }
+      return true;
+    }),
+  });
+}
+
+export function successSchema(request: Probe, status: z.infer<typeof statusSchema>) {
+  return z.strictObject({
+    ok: z.literal(true), version, requestId: z.literal(request.requestId), revision: z.literal(status.revision),
+    model: z.literal(status.model), result: resultSchema(request), usage: usageSchema.nullable(), elapsedMs: count,
+  });
+}
+
+/** 每条连接只接收一行。按字节计限，完整接收后才解码，避免截断多字节字符。 */
+export class JsonLine {
+  private chunks: Buffer[] = [];
+  private length = 0;
+  private done = false;
+
+  read(chunk: Buffer): unknown {
+    this.length += chunk.length;
+    if (this.done || this.length > FRAME_BYTES) throw new Error("帧超限");
+    this.chunks.push(chunk);
+    const newline = chunk.indexOf(10);
+    if (newline < 0) return undefined;
+    if (newline !== chunk.length - 1) throw new Error("多余数据");
+    this.done = true;
+    const bytes = Buffer.concat(this.chunks);
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
+  }
+}
