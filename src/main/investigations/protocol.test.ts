@@ -19,7 +19,9 @@ it("预加载只有授权管理通道，远程被拒，其他窗口与子 frame 
   expect(INVOKE_CHANNELS.filter(name => name.startsWith("investigation:"))).toEqual(names);
   const handlers = new Map<string, Parameters<IpcMain["handle"]>[1]>();
   const ipc: Pick<IpcMain, "handle"> = { handle: (name, callback) => handlers.set(name, callback) };
-  const host = { status: vi.fn(), enable: vi.fn(), revoke: vi.fn() };
+  const status = { revision: "test", source: "codex" };
+  const host = { status: vi.fn().mockReturnValue(status), revoke: vi.fn(),
+    enable: vi.fn().mockResolvedValue({ ...status, socket: "/tmp/mock", token: "mock" }) };
   const url = "file:///app/index.html";
   const mainFrame = { url };
   const sender = { mainFrame };
@@ -30,7 +32,8 @@ it("预加载只有授权管理通道，远程被拒，其他窗口与子 frame 
     const call = (event: unknown) => handlers.get(name)!(event as IpcMainInvokeEvent);
     expect(() => call({ sender: { mainFrame }, senderFrame: mainFrame })).toThrow();
     expect(() => call({ sender, senderFrame: { url } })).toThrow();
-    await call({ sender, senderFrame: mainFrame });
+    const reply = await call({ sender, senderFrame: mainFrame });
+    if (!name.endsWith(":revoke")) expect(reply).toEqual(status);
   }
   for (const method of Object.values(host)) expect(method).toHaveBeenCalledTimes(1);
 });

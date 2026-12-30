@@ -2,6 +2,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
+import { GWorkLoopSettings } from "./GWorkLoopSettings";
 import { GWorkLoopInference } from "./GWorkLoopInference";
 import { GWorkLoopInvestigation } from "./GWorkLoopInvestigation";
 
@@ -21,6 +22,22 @@ vi.mock("./LocalGrant", async original => ({
 }));
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("HCode CLI 设置面向本机调用方，不把某一个客户端当作请求来源", () => {
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  const settings = renderToStaticMarkup(createElement(GWorkLoopSettings));
+  expect(settings).toContain("HCode CLI");
+  expect(settings).toContain("能力配置");
+  expect(settings).toContain("调用指南");
+  for (const command of ["status", "inference run", "investigation status", "investigation send", "investigation get"]) {
+    expect(settings).toContain(`hcode ${command} --json`);
+  }
+  expect(settings).toContain("查询不消耗模型额度");
+  expect(settings).toContain("执行 send 会创建会话并消耗额度");
+  expect(settings).toContain("diagnose_first");
+  expect(settings).toContain("调用方指定项目目录");
+  expect(settings).not.toContain("GWorkLoop");
+});
 
 it("显示两个独立的推理强度选择器，按模型展示档位并排除不安全的参数", () => {
   vi.stubGlobal("localStorage", { getItem: (key: string) => key.endsWith("Source") || key.includes(".effort.") ? null : "supported" });

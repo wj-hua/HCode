@@ -16,7 +16,8 @@ export function registerInvestigationIpc(
   });
   ipc.handle("investigation:enable", (event, config) => {
     requireDesktop(event);
-    return host.enable(config);
+    // 设置页只展示启用状态，连接凭据留在主进程。
+    return host.enable(config).then(({ token, socket, ...status }) => status);
   });
   ipc.handle("investigation:revoke", event => {
     requireDesktop(event);

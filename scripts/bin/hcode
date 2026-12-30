@@ -1,0 +1,6 @@
+#!/usr/bin/env node
+// 桌面包内的 CLI 入口。Node 按真实脚本路径解析，允许把 hcode 软链接到 PATH。
+import("./hcode.mjs").catch(() => {
+  process.exitCode = 1;
+  process.stdout.write('{"ok":false,"version":1,"code":"unavailable"}\n');
+});
