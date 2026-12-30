@@ -1,16 +1,45 @@
 # GWorkLoop 排查会话（v1）
 
-这条通道让 GWorkLoop 在用户选定的一个项目里发起、续接和回查 HCode 原生 Codex 会话。它与[一次性分类推理](./gworkloop-inference.md)及远程操控使用各自的授权，令牌不能互换。
+GWorkLoop 可通过本机通道发起、续接和回查 HCode 中的 Codex、Claude Code、agy / Gemini 或自定义 API 会话。项目目录由 GWorkLoop 根据事项绑定选择，无需在 HCode 侧栏登记项目或逐一授权。排查不会自动写入侧栏的项目偏好。它与[一次性分类推理](./gworkloop-inference.md)及远程操控使用各自的授权，令牌不能互换。
 
 ## 在桌面授权
 
-打开「偏好设置 → 模型与 CLI → Codex → GWorkLoop 排查会话授权」，选择一个已添加且目录仍存在的项目，点击「启用排查会话」。默认只允许只读排查，需要修复时另外勾选「同时允许修复」。同一时间只有一份授权，更换项目要先撤销。
+打开桌面端「偏好设置 → GWorkLoop → 编码重任务」，分别选择编码来源和该工具的模型，点击「启用排查会话」。默认只允许只读排查，需要修复时另外勾选「同时允许修复」。更换编码来源或模型前需要先撤销排查授权。
 
-启用后页面显示 Socket 路径，令牌点击「查看本次令牌」后可见，离开页面便无法再次查看。令牌、请求回执和可续接会话只存在于主进程内存。撤销、重新授权、在 HCode 移除该项目或退出应用后，令牌立即失效，运行中的回合会收到中断请求。
+桌面端记住编码来源和各工具的模型，不保存修复权限。选择模型不会启动会话，也不改变普通会话或轻量分析的模型。使用 CLI 时，若模型目录为空，先确认所选 CLI 可用并已登录，再点击「刷新模型」。授权前会重新读取所选工具的模型目录，模型已下线或目录不可用时不能启用。不会自动改用全局默认模型。
+
+使用自定义 API 时，点「管理模型提供商」配置渠道，返回后选择该渠道下的编码模型。HCode 用 `渠道 ID/模型 ID` 绑定本次选择，模型名可以包含斜线。API 密钥由 HCode 管理，GWorkLoop 无需持有。轻量分析和编码可以使用不同的渠道和模型。
+
+[自定义 API 会话](../src/main/agents/api/apiAgent.ts)在本机保存提示、回答和工具记录。发送前先保存会话，因此请求失败或中断也可能留下历史。任务文本、续接用的对话和工具读取的项目内容会发送至所选渠道。请选用可信且支持工具调用的模型。保存当前渠道（含更换密钥）会撤销使用该渠道的授权，其他渠道不受影响。
+
+启用后页面显示 Socket 路径，令牌点击「查看本次令牌」后可见，离开页面便无法再次查看。令牌、请求回执和可续接会话的索引只存在于主进程内存。撤销、重新授权或退出应用后，令牌立即失效，运行中的回合会收到中断请求。
 
 在启动 GWorkLoop 的受控环境中分别设置 `GWORKLOOP_SESSION_SOCKET` 与 `GWORKLOOP_SESSION_TOKEN`。分类推理继续使用独立的 `GWORKLOOP_HCODE_SOCKET` 与 `GWORKLOOP_HCODE_TOKEN`。请勿把令牌粘贴进命令行、项目文件或聊天。重新授权后需要更新环境并重启 GWorkLoop。
 
-## 协议
+## 从 HCode CLI 调用
+
+安装项目依赖后，在 HCode 仓库根目录使用 Node 24+ 执行以下命令。CLI 从环境中读取上述两项排查凭据。先查询状态，取得当前的 `revision`、`allowFix` 和可选的 `allowDiagnose`。
+
+```zsh
+node scripts/hcode.mjs investigation status --profile gworkloop --json
+```
+
+每个任务生成一个 UUID 并与版本和目录一起保留，用于回查。以下为调用示例。请替换示例中的版本、目录和请求号。**实际调用 `send` 会启动所选工具的回合并消耗对应额度。**
+
+```zsh
+node scripts/hcode.mjs investigation send --profile gworkloop --json <<'JSON'
+{"revision":"当前版本","projectPath":"/example/project","requestId":"28fc8960-20e1-4a9c-97cd-334ae0bcd730","policy":"diagnose_first","text":"排查登录失败的原因"}
+JSON
+node scripts/hcode.mjs investigation get --profile gworkloop --json <<'JSON'
+{"revision":"当前版本","projectPath":"/example/project","requestId":"28fc8960-20e1-4a9c-97cd-334ae0bcd730"}
+JSON
+```
+
+`send` 和 `get` 仅从标准输入读取一条 JSON。续接时给 `send` 增加 `resumeSessionId`，新回合使用新的 UUID，保持原策略。无需传入 `version`、`op` 和 `token`，这些字段、模型、工具或额外权限字段出现在输入中都会被拒绝。
+
+每次命令只调用一次对应的 socket 操作。CLI 不自动切换授权版本，不重试、不轮询。标准输出仅含一行 JSON，`ok: true` 退出码为 0，`ok: false` 退出码为 1。收到 `running` 后，用原始版本、路径和请求号执行 `get`。若 CLI 报告 `invalid_response`（响应无效或不匹配）或 `timeout`（超过 60 秒），请求仍可能已被受理，请回查，避免重复派发。
+
+## Socket 协议
 
 每个连接一次请求、一次响应，均为单行 UTF-8 JSON 加 LF，含 LF 最多 65536 字节。请求发出后保持双向连接，不要半关闭写端，读到 LF 和连接关闭为止。目录权限 0700，socket 权限 0600。字段严格匹配，多余字段会被拒绝。
 
@@ -24,7 +53,7 @@ type Send = Scope & {
 }
 type Get = Scope & { op: "get" } // requestId 为原 send 的 UUID
 
-type StatusReply = { ok: true; version: 1; revision: string; projectPath: string; allowFix: boolean }
+type StatusReply = { ok: true; version: 1; revision: string; projectPath: null; allowFix: boolean; allowDiagnose?: false }
 type TurnReply = {
   ok: true; version: 1; requestId: string; revision: string; projectPath: string
   state: "running" | "succeeded" | "failed" | "cancelled" | "unknown"
@@ -33,40 +62,50 @@ type TurnReply = {
 type Failure = { ok: false; version: 1; code: string }
 ```
 
+`status` 的 `projectPath: null` 表示按请求选项目，响应不提供项目清单。旧版只接受固定路径的客户端需要同步更新。每次 `send` 和 `get` 必须携带已存在目录的规范绝对路径，不含 `..` 等冗余路径段。HCode 管理的非项目对话目录、其子目录以及指向它们的符号链接不可用。回执带原始请求路径，续接和回查需要使用相同路径。仅允许续接本次授权内已成功且策略相同的会话。即使两个项目使用了相同的请求号，也只能回查各自的任务。
+
+在 HCode 移除项目时，只有该项目正在执行的任务会收到中断请求，其他项目和令牌不受影响。移除后仍可针对有效目录发起新任务。移除项目或发现路径指向了其他目录时，旧回执和续接记录失效。本次授权内保留原项目的请求号用于防止重复发送。原生会话历史仍由对应工具管理。
+
 `send` 受理后立即返回 `running`，不等待模型。断开连接不会取消回合，用 `get` 查询进展，`get` 不会重新派发。协议没有取消操作，用户在 HCode 会话中停止或撤销授权。
 
-`sessionId` 是 Codex 原生会话 ID，建立会话后才有值，可用于 `hcode://open-session?agent=codex&session=<id>`。`summary` 只在 `succeeded` 时提供，取最终答复的前 2000 个 UTF-16 单元，答复为空时是 null。
+`sessionId` 是对应 CLI 的原生会话标识或 HCode 自定义 API 会话标识。Claude 新建会话时预先指定 UUID，收到标识不能证明已执行。已知工具时可通过 `hcode://open-session?agent=<agent>&session=<id>` 打开，`agent` 与原工具一致。`summary` 只在 `succeeded` 时提供，取最终答复的前 2000 个 UTF-16 单元，答复为空时是 null。
 
 | 状态 | 含义 |
 | --- | --- |
 | `running` | 正在启动、执行或等待用户在 HCode 审批 |
-| `succeeded` | 收到 Codex 正常结束的原生终态。只表示回合完成，不代表问题已修复 |
-| `failed` | 任务发送前失败，或 Codex 明确报告失败 |
-| `cancelled` | 发送前已取消，或 Codex 确认中断 |
+| `succeeded` | 收到所选工具正常结束的原生终态。只表示回合完成，不代表问题已修复 |
+| `failed` | 任务发送前失败，或对应工具明确报告失败 |
+| `cancelled` | 发送前已取消，或对应工具确认中断 |
 | `unknown` | 任务可能已开始，但没有可信终态，例如 app-server 退出或请求超时。请在 HCode 核对，不要自动重发 |
 
 | 错误码 | 触发条件 |
 | --- | --- |
-| `invalid_request` | 帧、版本、字段或文本不合规，包括空文本、NUL、`/review`、`/compact` 和 Codex 异步答复信封 |
-| `unauthorized` | 令牌、revision 或项目不符，或未允许修复时请求 `fix_ready`。授权撤销时尚未完成的连接也返回此码 |
-| `duplicate` | 该 `requestId` 已受理过，用 `get` 查询。UUID 不区分大小写 |
+| `invalid_request` | 不支持只读的工具收到只读请求、目录不可用，或帧、版本、字段、文本不合规，包括空文本、NUL、`/review`、`/compact` 和 Codex 异步答复信封 |
+| `unauthorized` | 令牌或 revision 不符，或未允许修复时请求 `fix_ready`。授权撤销时尚未完成的连接也返回此码 |
+| `duplicate` | 该项目的 `requestId` 已受理过，用 `get` 查询。UUID 不区分大小写 |
 | `busy` | 本授权已有回合在运行，或要续接的会话正被用户或协作占用 |
-| `not_found` | `get` 的请求不存在，或续接的会话不是本次授权内成功过的 |
-| `conflict` | 续接时的策略与原会话不同 |
-| `unavailable` | 项目已移除、目录不存在、主窗口已关闭、连接超过 60 秒，或宿主内部错误 |
+| `not_found` | `get` 在当前项目下未找到对应回执 |
+| `conflict` | `send` 请求续接的会话不在当前项目和本次授权的可续接记录中，或策略与原会话不同。本次请求未受理 |
+| `unavailable` | 主窗口已关闭、连接超过 60 秒，或宿主内部错误 |
 
-GWorkLoop 对 `busy`、`invalid_request`、`conflict` 允许重新预览并手动确认。`duplicate` 指向先前已受理的请求，应按原请求号用 `get` 回查。连接中断、撤权、未查到回执或旧 socket 消失时均保留未决状态，不能据此判定任务未执行或自动重发。
+当 `send` 返回 `busy`、`invalid_request`、`conflict` 时，GWorkLoop 允许重新预览并手动确认。`duplicate` 指向先前已受理的请求，应按原项目路径和请求号用 `get` 回查。连接中断、撤权、未查到回执或旧 socket 消失时均保留未决状态，不能据此判定任务未执行或自动重发。
 
 ## 权限
 
-| 策略 | Codex 设置 | 审批 |
+**持有令牌的本机程序可以在任意符合上述条件的目录发起排查。** 项目绑定由 GWorkLoop 在客户端检查，HCode 不读取绑定配置。开启修复能力后，工作区写入权限也适用于这些目录。请只向可信程序提供令牌。令牌没有调用次数限制，最多同时执行一个排查回合。
+
+| 编码来源 | 只读排查 `diagnose_first` | 明确允许修复后使用 `fix_ready` |
 | --- | --- | --- |
-| `diagnose_first` | `read-only` 沙箱，禁用网络 | 提权请求由 HCode 直接拒绝，Codex 的提问仍交给用户 |
-| `fix_ready` | `untrusted` 审批，工作区可写沙箱 | 首次请求审批时自动打开该会话标签，由用户逐条决定，没有自动批准 |
+| Codex CLI | 使用只读沙箱并禁用网络，提权请求由 HCode 拒绝 | 使用工作区可写沙箱和 `untrusted` 审批 |
+| Claude Code CLI | 研究模式，仅有 HCode 项目文件列表和读取工具，无原生编辑工具 | 使用 SDK 原生 `default` 模式与审批 |
+| agy / Gemini CLI | 使用通过隔离验证的研究角色，只提供项目列表和读取能力 | 使用 ACP 普通会话的 `default` 模式与审批 |
+| 自定义 API | `read-only`，仅列目录和读取项目文件 | `workspace-write`，增加写入和删除，逐次在 HCode 审批，不提供命令执行 |
 
-每个回合都重新指定沙箱，用户在同一会话改过权限也不影响后续排查。新会话使用设置中的 Codex 默认模型，续接沿用原线程模型。这些回合不注册 HCode 委派和记忆工具，会话由此创建后也不能补加，需要时请新建普通会话。
+[执行入口](../src/main/investigations/sessionRunner.ts)从 HCode 已启用的配置取得工具和模型，通过 AgentRegistry 选择对应实现。调用方不能指定其他工具、模型或权限。只读与修复不可跨策略续接。续接时 Codex 恢复原线程模型，Claude、agy 和自定义 API 仍指定原选择。首次需要原生审批时由 HCode 打开对应会话，用户在对应工具的权限规则下处理。修复模式下不同 CLI 的文件和命令权限可能不同，外部 MCP 服务也有自己的权限。
 
-沙箱约束 Codex 的命令和文件修改。用户在 Codex 中自行配置的 MCP 服务器是独立进程，不受该沙箱限制。
+agy 严格只读与 HCode 既有的[受限角色版本判断](../src/shared/agyModels.ts)共用一份规则，目前限 macOS 上的 1.3.3 和 1.4.3。其他版本不允许单独启用只读排查。如果本来就需修复并显式同意，`status` 会返回 `allowDiagnose: false` 和 `allowFix: true`。缺省 `allowDiagnose` 的宿主支持只读。GWorkLoop 在发送前核对能力，不会把只读自动升级为修复。只读任务在 agy 版本变化后再次校验，不能继续时不向模型发送正文。
+
+这些回合不注册 HCode 委派和记忆工具。撤销、修改对应工具路径、保存对应 API 渠道或退出 HCode 都会中断关联任务并使令牌失效。HCode 仅对匹配请求、原生会话和工具的可信终态交付摘要。Codex 另需原生回合号。未经核对的回执不会被用来续接。
 
 ## 隔离测试
 
@@ -74,4 +113,4 @@ GWorkLoop 对 `busy`、`invalid_request`、`conflict` 允许重新预览并手�
 pnpm exec vitest run src/main/investigations
 ```
 
-[host.test.ts](../src/main/investigations/host.test.ts) 使用临时目录、真实 Unix socket、执行锁和 Codex 会话实现，仅模拟 app-server 传输，不启动 CLI 或模型。
+[host.test.ts](../src/main/investigations/host.test.ts) 使用临时目录、真实 Unix socket、执行锁和 Codex 会话实现，模拟 app-server 传输和其他工具的 Provider。Claude 和 agy 另有 [SDK 替身](../src/main/agents/claude/__tests__/nativeSession.test.ts)和 [agy 协议替身](../src/main/agents/agy/__tests__/nativeSession.test.ts)验证原生身份登记。[API 集成测试](../src/main/investigations/api.test.ts)使用真实的本机会话与模拟模型响应，覆盖项目工具权限、同模型续接、审批和渠道撤销。[cli.test.ts](../src/main/investigations/cli.test.ts) 用独立 Node 子进程调用仓库内的 HCode CLI，验证请求、回执和凭据隔离。隔离测试不启动真实编程工具或模型。真实登录、原生审批和跨进程续接仍待真机验证。

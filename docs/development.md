@@ -6,7 +6,7 @@
 
 ## GWorkLoop 排查会话
 
-[单项目授权、v1 协议、状态与权限边界](./gworkloop-investigation.md)
+[按任务指定项目、v1 协议、状态与权限边界](./gworkloop-investigation.md)
 
 ## 本机打包与安装
 
