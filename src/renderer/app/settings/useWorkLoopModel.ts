@@ -1,8 +1,9 @@
-// 桌面端只保存 GWorkLoop 的来源与模型偏好，令牌、目录和修复权限不进入本机存储。
+// 桌面端只保存 GWorkLoop 的来源、模型和推理强度偏好，令牌、目录和修复权限不进入本机存储。
 import { useState } from "react";
-import type { WorkLoopCodingSource } from "@hcode/shared/inference";
+import { isWorkLoopEffort, type WorkLoopCodingSource } from "@hcode/shared/inference";
 
 export type WorkLoopTask = "analysis" | "coding";
+const INITIAL_EFFORT = { analysis: "low", coding: "high" } as const;
 const SOURCE_KEYS = {
   analysis: "hcode.gworkloop.analysisSource",
   coding: "hcode.gworkloop.codingSource",
@@ -24,19 +25,20 @@ const MODEL_KEYS = {
 } as const satisfies Record<WorkLoopTask, Record<WorkLoopCodingSource, string>>;
 
 /** 每次挂载从本机读取。仅从未设置时才使用初始来源，已失效的偏好等待用户重新选择。 */
-function useChoice(key: string, label: "来源" | "模型", available: (value: string) => boolean, initial = "") {
+function useChoice(key: string, label: "来源" | "模型" | "推理强度", available: (value: string) => boolean, initial = "") {
   const [choice, setChoice] = useState(() => {
     try {
-      return { id: localStorage.getItem(key) ?? initial, warning: "" };
+      return { id: localStorage.getItem(key), warning: "" };
     } catch {
-      return { id: "", warning: "无法读取本机" + label + "偏好，请重新选择。" };
+      return { id: "", warning: "无法读取本机" + label + "偏好，请重新选择。", unreadable: true };
     }
   });
 
   /** 只保存用户手动选择，不随模型目录的异步加载改写偏好。 */
   function select(id: string) {
     try {
-      if (id) localStorage.setItem(key, id);
+      // 强度的空字符串是用户明确选择的跟随默认。删除后下次会再次预选推荐档位。
+      if (id || label === "推理强度") localStorage.setItem(key, id);
       else localStorage.removeItem(key);
       setChoice({ id, warning: "" });
     } catch {
@@ -44,9 +46,11 @@ function useChoice(key: string, label: "来源" | "模型", available: (value: s
     }
   }
 
-  const missing = choice.id !== "" && !available(choice.id);
+  const selected = choice.id ?? initial;
+  const missing = selected !== "" && !available(selected);
   return {
-    value: missing ? "" : choice.id,
+    value: missing ? "" : selected,
+    missing: missing || Boolean(choice.unreadable),
     warning: missing ? "之前选择的" + label + "不可用，请重新选择。" : choice.warning,
     select,
   };
@@ -61,4 +65,14 @@ export function useWorkLoopSource<Source extends WorkLoopCodingSource>(task: Wor
 /** 更换来源时由表单按来源重建，确保仅使用当前工具的历史选择。 */
 export function useWorkLoopModel(task: WorkLoopTask, source: WorkLoopCodingSource, available: (value: string) => boolean) {
   return useChoice(MODEL_KEYS[task][source], "模型", available);
+}
+
+/** 按模型重挂载。档位来自所选模型，仅在没有手选偏好时采用其支持的推荐值。 */
+export function useWorkLoopEffort(task: WorkLoopTask, source: WorkLoopCodingSource, model: string, efforts: readonly string[]) {
+  const available = (value: string) => isWorkLoopEffort(source, efforts, value);
+  const options = [...new Set(efforts.filter(available))];
+  const preferred = INITIAL_EFFORT[task];
+  const storageKey = MODEL_KEYS[task][source] + ".effort." + model;
+  const choice = useChoice(storageKey, "推理强度", available, available(preferred) ? preferred : "");
+  return { ...choice, options };
 }

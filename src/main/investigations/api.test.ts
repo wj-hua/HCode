@@ -21,7 +21,7 @@ const config = { source: "api", model: "studio/team/large", allowFix: false };
 let root: string;
 let projectPath: string;
 let context: ReturnType<typeof setup>;
-interface Body { model: string; messages: { content: string }[]; tools: { function: { name: string } }[] }
+interface Body { model: string; reasoning_effort?: string; messages: { content: string }[]; tools: { function: { name: string } }[] }
 
 /** 模拟流式供应商。需要写入时先请求创建文件，收到工具回执后才给最终答复。 */
 function channelReply(write: boolean) {
@@ -39,7 +39,8 @@ function setup() {
   const store = new ChannelStore(join(root, "channels"), {
     isEncryptionAvailable: () => true, encryptString: text => Buffer.from(text), decryptString: data => data.toString(),
   });
-  store.save({ id: "studio", name: "模拟", protocol: "chat", apiKey: randomUUID(), models: ["team/large"], efforts: [],
+  store.save({ id: "studio", name: "模拟", protocol: "chat", apiKey: randomUUID(), models: ["team/large"], efforts: ["low"],
+    options: [{ id: "team/large", efforts: ["high"] }],
     baseURL: "https://test.invalid/v1" });
   const bodies: Body[] = [];
   const fetch = vi.fn(async (_url: string, request: RequestInit) => {
@@ -95,8 +96,9 @@ async function send(grant: InvestigationGrant, options: object = {}) {
   });
 }
 
-it("使用指定渠道的只读工具，续接原会话和模型，外部请求不能重选模型或获取密钥", async () => {
-  const grant = await context.host.enable(config);
+it("使用指定渠道的只读工具，按模型独立档位续接，外部请求不能重选模型或获取密钥", async () => {
+  await expect(context.host.enable({ ...config, effort: "low" })).rejects.toThrow("推理强度");
+  const grant = await context.host.enable({ ...config, effort: "high" });
   expect(await exchange(grant, { version: 1, token: grant.token, op: "status" })).toEqual({
     ok: true, version: 1, revision: grant.revision, projectPath: null, allowFix: false,
   });
@@ -109,6 +111,7 @@ it("使用指定渠道的只读工具，续接原会话和模型，外部请求�
   const next = await send(grant, { resumeSessionId: first.sessionId, text: "继续" });
   expect(await next()).toMatchObject({ state: "succeeded", sessionId: first.sessionId });
   expect(context.bodies.map(body => body.model)).toEqual(["team/large", "team/large"]);
+  expect(context.bodies.map(body => body.reasoning_effort)).toEqual(["high", "high"]);
   expect(context.bodies[1]!.messages.map(item => item.content)).toEqual(["排查错误", "已检查", "继续"]);
   expect(context.bodies[0]!.tools.map(tool => tool.function.name).sort()).toEqual(["list_files", "read_file"]);
   expect(await context.api.listSessions()).toHaveLength(1);
@@ -120,6 +123,7 @@ it("修复只在 HCode 确认后落盘，不提供命令执行", async () => {
   await vi.waitFor(() => expect(context.permissions).toHaveLength(1));
   expect(context.openSession).toHaveBeenCalledWith({ agent: "api", projectPath, sessionId: expect.any(String) });
   expect(context.bodies[0]!.tools.map(tool => tool.function.name).sort()).toEqual(["delete_file", "list_files", "read_file", "write_file"]);
+  expect(context.bodies[0]).not.toHaveProperty("reasoning_effort");
   const file = join(projectPath, "new.txt");
   expect(existsSync(file)).toBe(false);
   context.agents.respondPermission(context.permissions[0]!.interactionId, { decision: "allow" });

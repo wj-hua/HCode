@@ -11,7 +11,8 @@ import { InferenceHost } from "./host.js";
 
 const channel = {
   id: "local", name: "模拟", protocol: "chat" as const, baseURL: "https://fake.invalid",
-  models: ["org/test", "second"], efforts: [], apiKey: randomUUID(),
+  models: ["org/test", "second", "fixed"], efforts: ["high"], apiKey: randomUUID(),
+  options: [{ id: "org/test", efforts: ["low"] }, { id: "fixed", efforts: [] }],
 };
 const store = { resolve: (selection: string) => resolveChannel([channel], selection) };
 const host = new InferenceHost(store, process.cwd());
@@ -106,12 +107,45 @@ it("默认关闭，授权仅展示指定模型，CLI 绑定版本、拒绝伪造
   expect(service).toHaveBeenCalledTimes(1);
   const body = JSON.parse(String(service.mock.calls[0]![1].body));
   expect(body.tools).toBeUndefined();
+  expect(body.reasoning_effort).toBeUndefined();
   expect(body.store).toBe(false);
   expect(body.max_tokens ?? body.max_completion_tokens).toBe(256);
   expect(body.messages.map((message: { role: string }) => message.role)).toEqual(["system", "user"]);
   host.revoke();
   expect(existsSync(auth.socket)).toBe(false);
   expect(await cli(auth, "status")).toEqual(failure("unavailable"));
+});
+
+it("API 依据模型级覆盖选择推理强度，socket 不能读取或改写桌面档位", async () => {
+  const service = vi.fn(async (_url: string, _init: RequestInit) => stream());
+  vi.stubGlobal("fetch", service);
+  const config = { source: "api", selection: "local/org/test" };
+  await expect(host.enable({ ...config, effort: "high" })).rejects.toThrow();
+  await expect(host.enable({ ...config, selection: "local/fixed", effort: "high" })).rejects.toThrow();
+  const auth = await host.enable({ ...config, effort: "low" });
+  expect(host.status()?.effort).toBe("low");
+  const status = await cli(auth, "status");
+  expect(status).toMatchObject({ ok: true, model: "org/test" });
+  expect(status).not.toHaveProperty("effort");
+  const envelope = run(auth);
+  expect(await send(auth, { ...envelope, effort: "high" }).reply).toEqual(failure("invalid_request"));
+  expect(await send(auth, { ...envelope, request: { ...envelope.request, effort: "high" } }).reply).toEqual(failure("invalid_request"));
+  expect(await send(auth, envelope).reply).toMatchObject({ ok: true, result });
+  expect(service).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(service.mock.calls[0]![1].body))).toMatchObject({ reasoning_effort: "low", store: false });
+  const next = await host.enable({ ...config, selection: "local/second", effort: "high" });
+  expect(next.effort).toBe("high");
+});
+
+it("已启用的 API 模型撤下所选档位后不再发送", async () => {
+  const auth = await host.enable({ source: "api", selection: "local/org/test", effort: "low" });
+  const resolver = vi.spyOn(store, "resolve").mockReturnValueOnce({ channel: { ...channel, options: [] }, model: "org/test" });
+  try {
+    expect(await send(auth, run(auth)).reply).toEqual(failure("unavailable"));
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    resolver.mockRestore();
+  }
 });
 
 it("超过旧上限仍可调用，重放首个请求依然被拒绝", async () => {

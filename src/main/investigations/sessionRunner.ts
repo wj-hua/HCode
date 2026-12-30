@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { sep } from "node:path";
 import { agyReadOnlySupported } from "../../shared/agyModels.js";
-import { isWorkLoopModel, type WorkLoopCodingSource } from "../../shared/inference.js";
+import { isWorkLoopEffort, isWorkLoopModel, workLoopEfforts } from "../../shared/inference.js";
 import type { InvestigationConfig, InvestigationStatus } from "../../shared/investigations.js";
 import type { ExternalSessionRequest } from "../../shared/externalLinks.js";
 import type { ChatSendParams, PermissionRequestEvent } from "../../shared/types.js";
@@ -32,9 +32,7 @@ interface RunnerHost {
   openSession(request: ExternalSessionRequest): void;
 }
 
-export interface InvestigationTurn {
-  source: WorkLoopCodingSource;
-  model: string;
+export interface InvestigationTurn extends Pick<InvestigationConfig, "source" | "model" | "effort"> {
   projectPath: string;
   projectIdentity: string;
   policy: InvestigationPolicy;
@@ -64,15 +62,19 @@ export class InvestigationRunner {
   constructor(private readonly host: RunnerHost) {}
 
   /** 以当前安装及模型目录决定本次可用策略，不能把普通 ACP 审批当成强制只读。 */
-  async capabilities({ source, model }: InvestigationConfig): Promise<Pick<InvestigationStatus, "allowDiagnose">> {
+  async capabilities({ source, model, effort }: InvestigationConfig): Promise<Pick<InvestigationStatus, "allowDiagnose">> {
     const provider = this.host.agents.get(source);
     const status = await provider.getStatus(true);
     if (!status.found || status.error) {
       throw new Error(source === "api" ? "自定义 API 不可用，请检查模型提供商设置" : "编码工具不可用，请核对安装路径");
     }
     const models = await provider.listModels(true);
-    if (!isWorkLoopModel(source, model) || !models.some(option => option.value === model)) {
+    const selected = models.find(option => option.value === model);
+    if (!selected || !isWorkLoopModel(source, model)) {
       throw new Error("所选编码模型不可用，请重新选择");
+    }
+    if (effort !== undefined && !isWorkLoopEffort(source, workLoopEfforts(selected), effort)) {
+      throw new Error("所选编码模型的推理强度不可用，请重新选择");
     }
     if (source === "agy" && !agyReadOnlySupported(status.version, this.host.platform ?? process.platform)) {
       return { allowDiagnose: false };
@@ -177,12 +179,13 @@ export class InvestigationRunner {
 
   private params(sessionKey: string, turn: InvestigationTurn): ChatSendParams {
     const { source, projectPath, policy, text, resumeSessionId } = turn;
-    // Codex 从原线程恢复模型，其他来源续接时仍绑定明确的模型和渠道。
+    // Codex 从原线程恢复模型，但推理强度是回合参数，续接时也要传递本次授权的选择。
     return {
       agent: source, sessionKey, projectPath, text,
       permissionMode: MODES[source][policy],
       ...(resumeSessionId ? { resumeSessionId } : {}),
       ...(!resumeSessionId || source !== "codex" ? { model: turn.model } : {}),
+      ...(turn.effort ? { effort: turn.effort } : {}),
     };
   }
 

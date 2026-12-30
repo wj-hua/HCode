@@ -5,6 +5,8 @@ export interface InvestigationConfig {
   source: WorkLoopCodingSource;
   /** 桌面绑定 CLI 模型或渠道 ID/模型 ID，不对 socket 客户端开放。 */
   model: string;
+  /** 新建和续接共用本次启用时选择的强度，省略时跟随原生配置。 */
+  effort?: string;
   allowFix: boolean;
 }
 
