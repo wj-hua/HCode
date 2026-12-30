@@ -1,5 +1,5 @@
 // 云节点 WebRTC 数据通道。后台协商只建立连接，收到调用方在块边界发出的接管指令后才收发文件。
-import { control, DirectDisconnected, DirectInbox, DIRECT_STUN, receiveBlocks, sendBlocks, sendControl,
+import { control, DirectDisconnected, DirectInbox, DIRECT_STUN, UPLOAD_WINDOW, checkOffset, receiveBlocks, sendBlocks, sendControl,
   parseStun, type DirectCapability, type DirectFamily, type DirectPipe, type Permit } from "../../../shared/directTransfer.js";
 import { nativeHandler, nativePipe, NativeUnavailable } from "./directNative";
 import { acceptAnswer } from "./directIce";
@@ -91,10 +91,11 @@ async function stream(options: TransferOptions, pipe: DirectPipe, start: Record<
   const { permit, progress, upload, write } = options;
   if (start.id !== permit.id || typeof start.offset !== "number") throw new Error("文件许可不匹配");
   if (!upload && start.offset !== offset) throw new Error("下载断点不匹配");
+  checkOffset(start.offset, permit.size);
   progress(start.offset);
   if (upload) {
     await sendBlocks(pipe, permit.size, start.offset, async (position, length) =>
-      new Uint8Array(await upload.slice(position, position + length).arrayBuffer()), progress);
+      new Uint8Array(await upload.slice(position, position + length).arrayBuffer()), progress, start.uploadWindow === UPLOAD_WINDOW ? UPLOAD_WINDOW : 1);
   } else if (write) {
     await receiveBlocks(pipe, permit.size, offset, write);
   } else throw new Error("下载目标不可用");
@@ -159,7 +160,7 @@ async function attempt(request: DirectRequest, parent: AbortSignal, body: object
   try {
     const prepare = async () => {
       if (handler) {
-        const native = nativePipe(handler, controller, signal);
+        const native = nativePipe(handler, controller, signal, "action" in body && body.action === "connect");
         return { ...native, offer: await native.prepare(), complete: true, explicitV6: false };
       }
       const servers = await iceServers(stun, request, signal);

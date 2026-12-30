@@ -1,5 +1,5 @@
 // 同一组分块协议在浏览器与主机共用，模拟可靠有序消息边界，保留完整读写及校验流程。
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { DirectInbox, DIRECT_BLOCK, DIRECT_STUN, checkOffset, parseStun, receiveBlocks, resolveStun, sendBlocks } from "../../../shared/directTransfer.js";
 import { checkOffer } from "../directPeer.js";
 
@@ -53,4 +53,57 @@ it("损坏的块不写盘、不确认", async () => {
   incoming.push(new Uint8Array(3));
   const unexpected = () => { throw new Error("不应写入或确认"); };
   await expect(receiveBlocks({ receive: () => incoming.receive(), send: unexpected }, 3, 0, unexpected)).rejects.toThrow("校验失败");
+});
+
+it("上传窗口可连续发送四块，回执逐块推进且慢链路自动收缩", async () => {
+  const block = new Uint8Array(DIRECT_BLOCK);
+  const total = 9 * DIRECT_BLOCK + 17;
+  const confirmed: number[] = [];
+  const depths: number[] = [];
+  let sent = 0;
+  let clock = 0;
+  const time = vi.spyOn(performance, "now").mockImplementation(() => clock);
+  try {
+    await sendBlocks({
+      send: () => {},
+      receive: async () => {
+        depths.push(sent - confirmed.length);
+        clock += confirmed.length === 2 ? 2000 : 20;
+        return new TextEncoder().encode(JSON.stringify({ offset: Math.min(total, (confirmed.length + 1) * DIRECT_BLOCK) }));
+      },
+    }, total, 0, async (_, length) => {
+      sent++;
+      return block.subarray(0, length);
+    }, position => confirmed.push(position), 4);
+  } finally { time.mockRestore(); }
+  expect(depths.slice(0, 5)).toEqual([2, 3, 4, 3, 2]);
+  expect(Math.max(...depths)).toBe(4);
+  expect(confirmed).toEqual(Array.from({ length: 10 }, (_, index) => Math.min(total, (index + 1) * DIRECT_BLOCK)));
+});
+
+it("单块模式保持兼容，错误回执不能提交已排队的数据", async () => {
+  for (const limit of [1, 4]) {
+    const read = vi.fn(async () => new Uint8Array(DIRECT_BLOCK));
+    const committed = vi.fn();
+    await expect(sendBlocks({
+      send: () => {},
+      receive: async () => new TextEncoder().encode(JSON.stringify({ offset: 3 * DIRECT_BLOCK })),
+    }, 4 * DIRECT_BLOCK, DIRECT_BLOCK, read, committed, limit)).rejects.toThrow("确认位置不一致");
+    expect(read).toHaveBeenCalledTimes(limit === 1 ? 1 : 2);
+    expect(committed).not.toHaveBeenCalled();
+  }
+});
+
+it("只有上传收件箱可以暂存四块，超过上限立即失败", async () => {
+  const upload = new DirectInbox(true);
+  const normal = new DirectInbox();
+  const frame = new Uint8Array(16 * 1024);
+  for (let index = 0; index < 132; index++) {
+    upload.push(frame);
+    normal.push(frame);
+  }
+  await expect(normal.receive()).rejects.toThrow("超过传输窗口");
+  expect(await upload.receive()).toBe(frame);
+  for (let index = 0; index < 6; index++) upload.push(frame);
+  await expect(upload.receive()).rejects.toThrow("超过传输窗口");
 });

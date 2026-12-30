@@ -20,9 +20,9 @@ export async function readOpenFamily(peer: Pick<DirectPipe, "receive">): Promise
   }
 }
 
-export function openPeer(binary: string, offer: string, stun = DIRECT_STUN) {
+export function openPeer(binary: string, offer: string, stun = DIRECT_STUN, upload = false) {
   checkOffer(offer);
-  const inbox = new DirectInbox();
+  const inbox = new DirectInbox(upload);
   const child = spawn(binary, [], { stdio: ["pipe", "pipe", "ignore"], env: {} });
   let buffered = Buffer.alloc(0);
   const close = () => {
