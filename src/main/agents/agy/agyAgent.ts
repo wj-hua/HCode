@@ -323,7 +323,8 @@ export class AgyAgent implements AgentProvider {
   }
 
   /** `agy models` 每行是 “id<TAB>名称”，按基础模型折叠并附上思考强度档位。 */
-  async listModels(): Promise<ModelOption[]> {
+  async listModels(refresh = false): Promise<ModelOption[]> {
+    if (refresh) this.models = null;
     if (this.models) return this.models;
     const { path, env } = await this.resolveLaunch(AGY_DATA_DIR, []);
     const { stdout } = await execFileAsync(path, ["models"], { env, timeout: 30_000 });
@@ -658,7 +659,7 @@ export class AgyAgent implements AgentProvider {
     }
     session.configureHosted(params.research ? undefined : params.hosted, params.research ? undefined : params.memorySnapshot);
     session.setLoginAccount(login);
-    void session.send(params.text, params.images, params.files, params.executionTurnId);
+    void session.send(params.text, params.images, params.files, params.executionTurnId, params.onNativeSession);
     return { sessionKey: session.key };
   }
 

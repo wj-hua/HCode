@@ -1,5 +1,14 @@
 import type { ChatUsage, ModelOption } from "./types.js";
 
+export const AGY_COLLABORATION_VERSION = "1.3.3";
+export const GEMINI_MODEL_PREFIX = "gemini-";
+const AGY_READ_ONLY_VERSIONS: readonly string[] = [AGY_COLLABORATION_VERSION, "1.4.3"];
+
+/** 只读研究角色使用通过隔离验证的版本，普通 ACP 会话另走原生审批。 */
+export function agyReadOnlySupported(version: string | undefined, platform: NodeJS.Platform) {
+  return platform === "darwin" && version !== undefined && AGY_READ_ONLY_VERSIONS.includes(version);
+}
+
 /** agy 思考强度从低到高的展示与滑杆顺序。 */
 export const AGY_EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
