@@ -1,11 +1,12 @@
 // 桌面提供商目录。密钥只由编辑器写入，列表和对话端仅接收已脱敏的配置。
 import { useState, useEffect } from "react";
 import { Check, ChevronRight, Plus, Server } from "lucide-react";
-import { API_PROTOCOLS, modelConfig, type ApiChannel } from "@hcode/shared/apiChannels";
+import { API_PROTOCOLS, type ApiChannel } from "@hcode/shared/apiChannels";
 import { getDefaultModel } from "@hcode/shared/types";
 import { Button } from "@/components/ui/button.js";
 import { hcode, isRemote } from "../bridge";
 import { errorMessage, useAppStore } from "../store/appStore";
+import { ApiModelOptions, hasApiModel } from "./ApiModelOptions";
 import { ApiProviderEditor } from "./ApiProviderEditor";
 import { apiField } from "./apiModelDraft";
 
@@ -124,7 +125,7 @@ function DefaultApiModel({ channels }: { channels: ApiChannel[] }) {
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const current = getDefaultModel(settings, "api");
-  const hasCurrent = channels.some((item) => item.models.some((id) => item.id + "/" + id === current));
+  const hasCurrent = hasApiModel(channels, current);
   async function select(value: string) {
     setPending(true);
     setError("");
@@ -157,15 +158,7 @@ function DefaultApiModel({ channels }: { channels: ApiChannel[] }) {
               模型不可用，请重新选择
             </option>
           )}
-          {channels.map((item) => (
-            <optgroup key={item.id} label={item.name + " · " + item.id}>
-              {item.models.map((id) => (
-                <option key={id} value={item.id + "/" + id}>
-                  {item.name} · {modelConfig(item, id).name}
-                </option>
-              ))}
-            </optgroup>
-          ))}
+          <ApiModelOptions channels={channels} />
         </select>
       </label>
       {error && (

@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { WORKLOOP_CLI_SOURCES, type WorkLoopCli } from "../shared/inference.js";
 import { InferenceHost } from "./inference/host.js";
 import { registerInferenceIpc } from "./inference/ipc.js";
-import { InvestigationRunner } from "./investigations/codexRunner.js";
+import { InvestigationRunner } from "./investigations/sessionRunner.js";
 import { InvestigationHost } from "./investigations/host.js";
 import { registerInvestigationIpc } from "./investigations/ipc.js";
 import { ChannelStore } from "./agents/api/channels.js";
@@ -256,7 +257,7 @@ async function bootstrap() {
     join(app.getPath("userData"), "agy-accounts.json"),
   );
   const channels = new ChannelStore(join(app.getPath("userData"), "api-channels.enc"), safeStorage);
-  const inference = new InferenceHost(channels);
+  const inference = new InferenceHost(channels, undefined, { codex, claude, env: buildAgentEnv });
   const desktopEntry = process.env.HCODE_DEV_SERVER_URL || new URL("../renderer/index.html", import.meta.url).href;
   registerInferenceIpc(ipcMain, () => mainWindow, inference, desktopEntry);
   const api = new ApiAgent(events, channels, new ApiHistory(join(app.getPath("userData"), "api-sessions")));
@@ -266,6 +267,7 @@ async function bootstrap() {
   handle("channels:save", draft => {
     const saved = channels.save(draft);
     inference.revoke(draft.id);
+    investigations.revokeChannel(draft.id);
     return saved;
   });
   handle("channels:discover", draft => discover(channels.prepare(draft, true)));
@@ -293,7 +295,7 @@ async function bootstrap() {
   };
 
   handle("agent:status", () => agents.statuses(true));
-  handle("agent:models", (agent) => agents.get(agent).listModels());
+  handle("agent:models", (agent, refresh) => agents.get(agent).listModels(refresh === true));
   handle("agent:commands", (agent, projectPath, sessionKey, sessionId) =>
     agents.get(agent).listCommands?.(projectPath, sessionKey, sessionId) ?? Promise.resolve([]),
   );
@@ -449,12 +451,11 @@ async function bootstrap() {
     },
   });
   handle("chat:send", (params) => execution!.send(params));
-  // GWorkLoop 排查只经专用授权进入原生 Codex 回合，不复用远程操控通道，也不提供委派和记忆工具。
+  // GWorkLoop 通过专用授权进入所选编码会话，不复用远程操控通道，也不提供委派和记忆工具。
   investigationRunner = new InvestigationRunner({
     execution, agents,
-    projects: () => store.projects.manual.filter(path => path !== conversationWorkspace.path),
+    conversationPath: conversationWorkspace.path,
     windowReady: () => mainWindow !== null && !mainWindow.isDestroyed(),
-    defaultModel: () => getDefaultModel(store.settings, "codex"),
     openSession: request => {
       externalSessionRequests.push(request);
       sendToWindow("sessions:externalRequestsAvailable", undefined);
@@ -776,7 +777,14 @@ async function bootstrap() {
 
   handle("settings:get", () => store.settings);
   handle("settings:set", (patch) => {
+    const previousPaths = store.settings.agentPaths;
     const settings = store.updateSettings(patch);
+    // “保存并检测”也会提交原路径，只有实际切换可执行文件时才中止关联任务。
+    for (const source of Object.keys(WORKLOOP_CLI_SOURCES) as WorkLoopCli[]) {
+      if (settings.agentPaths[source] === previousPaths[source]) continue;
+      if (source !== "agy") inference.revokeCli(source);
+      investigations.revokeCli(source);
+    }
     syncSleepBlocker();
     if (patch.remoteControl) void remote?.apply();
     if (patch.weixinNotify !== undefined) weixin.apply();

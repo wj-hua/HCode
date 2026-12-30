@@ -149,7 +149,7 @@ export interface Conversation {
   compareId?: string;
 }
 
-export type SettingsTab = "general" | "agents" | "api" | "memory" | "notifications" | "extensions" | "shortcuts" | "remote";
+export type SettingsTab = "general" | "agents" | "api" | "gworkloop" | "memory" | "notifications" | "extensions" | "shortcuts" | "remote";
 export interface AppState {
   ready: boolean;
   settings: Settings;
@@ -1278,7 +1278,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const path = get().settings.agentPaths[agent];
       set((state) => ({ modelsLoading: { ...state.modelsLoading, [agent]: true }, modelErrors: { ...state.modelErrors, [agent]: undefined } }));
       try {
-        const list = await hcode.invoke("agent:models", agent);
+        const list = await hcode.invoke("agent:models", agent, refresh);
         if (get().settings.agentPaths[agent] === path) set((state) => {
           if (agent !== "agy") return { models: { ...state.models, [agent]: list } };
           let conversations = state.conversations;

@@ -9,7 +9,7 @@ const version = z.literal(1);
 const profile = z.literal("gworkloop");
 const purpose = z.literal("classify");
 const revision = z.string().min(1).max(128);
-const model = z.string().regex(/^[\w./:+@~-]{1,180}$/);
+export const model = z.string().regex(/^[\w./:+@~-]{1,180}$/);
 const count = z.int().nonnegative();
 const evidenceId = z.string().regex(/^m(?:[1-9]|1[0-9]|20)$/);
 const evidence = z.array(z.strictObject({
@@ -36,7 +36,7 @@ export function failure(code: z.infer<typeof errorCode>) {
   return { ok: false, version: 1, code } as const;
 }
 export const statusSchema = z.strictObject({
-  ok: z.literal(true), version, profile, revision, model, purpose, remaining: count,
+  ok: z.literal(true), version, profile, revision, model, purpose, remaining: count.nullable(),
 });
 export const usageSchema = z.strictObject({ input: count, output: count });
 
