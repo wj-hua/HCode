@@ -1,38 +1,40 @@
-# GWorkLoop 排查会话（v1）
+# HCode CLI 排查会话（v1）
 
-GWorkLoop 可通过本机通道发起、续接和回查 HCode 中的 Codex、Claude Code、agy / Gemini 或自定义 API 会话。项目目录由 GWorkLoop 根据事项绑定选择，无需在 HCode 侧栏登记项目或逐一授权。排查不会自动写入侧栏的项目偏好。它与[一次性分类推理](./gworkloop-inference.md)及远程操控使用各自的授权，令牌不能互换。
+本机程序可通过 HCode CLI 发起、续接和回查 HCode 中的 Codex、Claude Code、agy / Gemini 或自定义 API 会话。调用方指定项目目录，无需在 HCode 侧栏登记项目或逐一授权。例如，GWorkLoop 根据事项绑定选择目录。排查不会自动写入侧栏的项目偏好。它与[一次性分类推理](./gworkloop-inference.md)及远程操控使用各自的授权，令牌不能互换。
 
 ## 在桌面授权
 
-打开桌面端「偏好设置 → GWorkLoop → 编码重任务」，选择编码来源、模型和推理强度，点击「启用排查会话」。默认只允许只读排查，需要修复时另外勾选「同时允许修复」。更换编码来源、模型或强度前需要先撤销排查授权。
+打开桌面端「偏好设置 → HCode CLI → 能力配置 → 编码重任务」，选择编码来源、模型和推理强度，点击「启用排查会话」。默认只允许只读排查，需要修复时另外勾选「同时允许修复」。更换编码来源、模型或强度前需要先撤销排查授权。
 
 编码任务按来源和模型独立记住手选强度。首次选择模型时，若模型支持 `high`，会预选该档。选择「CLI 默认」或「服务默认」时，HCode 不指定强度并记住这个选择。档位来自 CLI 模型目录或自定义 API 的模型配置。没有可确认的档位时只能使用默认值，已保存的档位失效时需重新选择。启用后的卡片显示本次绑定的强度，新建和续接排查、修复会话时都沿用该设置，外部调用不能覆盖。
 
 桌面端记住编码来源和各工具的模型，不保存修复权限。选择模型不会启动会话，也不改变普通会话或轻量分析的模型。使用 CLI 时，若模型目录为空，先确认所选 CLI 可用并已登录，再点击「刷新模型」。授权前会重新读取所选工具的模型目录，模型已下线或目录不可用时不能启用。不会自动改用全局默认模型。
 
-使用自定义 API 时，点「管理模型提供商」配置渠道，返回后选择该渠道下的编码模型。HCode 用 `渠道 ID/模型 ID` 绑定本次选择，模型名可以包含斜线。API 密钥由 HCode 管理，GWorkLoop 无需持有。轻量分析和编码可以使用不同的渠道和模型。
+使用自定义 API 时，点「管理模型提供商」配置渠道，返回后选择该渠道下的编码模型。HCode 用 `渠道 ID/模型 ID` 绑定本次选择，模型名可以包含斜线。API 密钥由 HCode 管理，调用方无需持有。轻量分析和编码可以使用不同的渠道和模型。
 
 [自定义 API 会话](../src/main/agents/api/apiAgent.ts)在本机保存提示、回答和工具记录。发送前先保存会话，因此请求失败或中断也可能留下历史。任务文本、续接用的对话和工具读取的项目内容会发送至所选渠道。请选用可信且支持工具调用的模型。保存当前渠道（含更换密钥）会撤销使用该渠道的授权，其他渠道不受影响。
 
-启用后页面显示 Socket 路径，令牌点击「查看本次令牌」后可见，离开页面便无法再次查看。令牌、请求回执和可续接会话的索引只存在于主进程内存。撤销、重新授权或退出应用后，令牌立即失效，运行中的回合会收到中断请求。
+启用后，**同一系统账号下的本机程序都能直接发起只读排查**（仅修复的来源除外）。无需配对、复制令牌或配置项目白名单。调用会消耗模型额度，读取的项目内容可能发送至所选模型。请求回执和可续接会话的索引只存在于主进程内存。撤销、重新授权或退出应用后，旧版本失效，运行中的回合会收到中断请求。重启后需重新启用。
 
-在启动 GWorkLoop 的受控环境中分别设置 `GWORKLOOP_SESSION_SOCKET` 与 `GWORKLOOP_SESSION_TOKEN`。分类推理继续使用独立的 `GWORKLOOP_HCODE_SOCKET` 与 `GWORKLOOP_HCODE_TOKEN`。请勿把令牌粘贴进命令行、项目文件或聊天。重新授权后需要更新环境并重启 GWorkLoop。
+**修复需要两步确认。** 先单独启用修复。随后每个修复请求，包括续接，都须在 HCode [确认本次项目目录和任务](../src/main/workLoop/approval.ts)。等待审批时回执为 `running`，拒绝时为 `cancelled`，不会启动该回合。确认后仍保留原生工具审批。
 
 ## 从 HCode CLI 调用
 
-安装项目依赖后，在 HCode 仓库根目录使用 Node 24+ 执行以下命令。CLI 从环境中读取上述两项排查凭据。先查询状态，取得当前的 `revision`、`allowFix` 和可选的 `allowDiagnose`。
+在「偏好设置 → HCode CLI → 调用指南」可复制命令和单行 JSON 示例。复制不会执行命令或调用模型。排查示例中的版本和项目路径需先替换，回查时沿用同一请求号。
+
+按[本机连接说明](./gworkloop-inference.md#从-hcode-cli-调用)准备 Node 24+ 与命令路径。先查询状态，取得当前的 `revision`、`allowFix` 和可选的 `allowDiagnose`。
 
 ```zsh
-node scripts/hcode.mjs investigation status --profile gworkloop --json
+hcode investigation status --json
 ```
 
 每个任务生成一个 UUID 并与版本和目录一起保留，用于回查。以下为调用示例。请替换示例中的版本、目录和请求号。**实际调用 `send` 会启动所选工具的回合并消耗对应额度。**
 
 ```zsh
-node scripts/hcode.mjs investigation send --profile gworkloop --json <<'JSON'
+hcode investigation send --json <<'JSON'
 {"revision":"当前版本","projectPath":"/example/project","requestId":"28fc8960-20e1-4a9c-97cd-334ae0bcd730","policy":"diagnose_first","text":"排查登录失败的原因"}
 JSON
-node scripts/hcode.mjs investigation get --profile gworkloop --json <<'JSON'
+hcode investigation get --json <<'JSON'
 {"revision":"当前版本","projectPath":"/example/project","requestId":"28fc8960-20e1-4a9c-97cd-334ae0bcd730"}
 JSON
 ```
@@ -41,7 +43,9 @@ JSON
 
 每次命令只调用一次对应的 socket 操作。CLI 不自动切换授权版本，不重试、不轮询。标准输出仅含一行 JSON，`ok: true` 退出码为 0，`ok: false` 退出码为 1。收到 `running` 后，用原始版本、路径和请求号执行 `get`。若 CLI 报告 `invalid_response`（响应无效或不匹配）或 `timeout`（超过 60 秒），请求仍可能已被受理，请回查，避免重复派发。
 
-## Socket 协议
+## 宿主内部 Socket 协议
+
+桌面设置只接收启用状态。以下为主进程的内部传输格式，CLI 调用方无需提供令牌或地址。
 
 每个连接一次请求、一次响应，均为单行 UTF-8 JSON 加 LF，含 LF 最多 65536 字节。请求发出后保持双向连接，不要半关闭写端，读到 LF 和连接关闭为止。目录权限 0700，socket 权限 0600。字段严格匹配，多余字段会被拒绝。
 
@@ -94,7 +98,7 @@ type Failure = { ok: false; version: 1; code: string }
 
 ## 权限
 
-**持有令牌的本机程序可以在任意符合上述条件的目录发起排查。** 项目绑定由 GWorkLoop 在客户端检查，HCode 不读取绑定配置。开启修复能力后，工作区写入权限也适用于这些目录。请只向可信程序提供令牌。令牌没有调用次数限制，最多同时执行一个排查回合。
+**同一系统账号的本机程序可以在任意符合上述条件的目录发起排查。** 项目绑定由 GWorkLoop 在客户端检查，HCode 不读取绑定配置。写入需要单独开启修复并逐次审批。没有累计调用次数限制，最多同时执行一个排查回合。
 
 | 编码来源 | 只读排查 `diagnose_first` | 明确允许修复后使用 `fix_ready` |
 | --- | --- | --- |
@@ -112,7 +116,7 @@ agy 严格只读与 HCode 既有的[受限角色版本判断](../src/shared/agyM
 ## 隔离测试
 
 ```zsh
-pnpm exec vitest run src/main/investigations
+pnpm exec vitest run src/main/investigations src/main/workLoop
 ```
 
 [host.test.ts](../src/main/investigations/host.test.ts) 使用临时目录、真实 Unix socket、执行锁和 Codex 会话实现，模拟 app-server 传输和其他工具的 Provider。Claude 和 agy 另有 [SDK 替身](../src/main/agents/claude/__tests__/nativeSession.test.ts)和 [agy 协议替身](../src/main/agents/agy/__tests__/nativeSession.test.ts)验证原生身份登记。[API 集成测试](../src/main/investigations/api.test.ts)使用真实的本机会话与模拟模型响应，覆盖项目工具权限、同模型续接、审批和渠道撤销。[cli.test.ts](../src/main/investigations/cli.test.ts) 用独立 Node 子进程调用仓库内的 HCode CLI，验证请求、回执和凭据隔离。隔离测试不启动真实编程工具或模型。真实登录、原生审批和跨进程续接仍待真机验证。
