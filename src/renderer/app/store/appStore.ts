@@ -149,7 +149,7 @@ export interface Conversation {
   compareId?: string;
 }
 
-export type SettingsTab = "general" | "agents" | "api" | "gworkloop" | "memory" | "notifications" | "extensions" | "shortcuts" | "remote";
+export type SettingsTab = "general" | "agents" | "api" | "hcodeCli" | "memory" | "notifications" | "extensions" | "shortcuts" | "remote";
 export interface AppState {
   ready: boolean;
   settings: Settings;

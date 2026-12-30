@@ -150,7 +150,7 @@ export class InvestigationRunner {
       const state = this.settle(outcome, entry, executionTurnId, sessionKey);
       return result(state, state === "succeeded" ? summarize(outcome.text) : null);
     } catch (error) {
-      console.warn("GWorkLoop 排查回合未正常结束", error instanceof Error ? error.name : "未知错误");
+      console.warn("HCode CLI 排查回合未正常结束", error instanceof Error ? error.name : "未知错误");
       return result(entry.sessionId ? "unknown" : "failed");
     } finally {
       clearInterval(retry);

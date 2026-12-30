@@ -1,4 +1,7 @@
-// 仓库内 Node 24+ 客户端。凭据只来自环境，正文只来自 stdin，stdout 只写一条已校验的 v1 响应。
+#!/usr/bin/env node
+// 默认使用桌面同账号服务。显式环境变量保留旧协议，正文只走 stdin，stdout 只写一条已校验的响应。
+import { desktopSocket, overview } from "./hcode-local.mjs";
+import { z } from "zod";
 import { createConnection } from "node:net";
 import { lstat } from "node:fs/promises";
 import { dirname, isAbsolute } from "node:path";
@@ -33,7 +36,9 @@ async function exchange(path, body, schema, signal, errors = failureSchema) {
     return failure("unauthorized");
   }
   signal.throwIfAborted();
-  const frame = JSON.stringify(body) + "\n";
+  const { scope, ...request } = body;
+  const payload = scope && scope !== "status" ? { version: 1, scope, request } : body;
+  const frame = JSON.stringify(payload) + "\n";
   if (Buffer.byteLength(frame) > FRAME_BYTES) return failure("invalid_request");
   const socket = createConnection({ path, signal });
   const line = new JsonLine();
@@ -58,13 +63,18 @@ async function exchange(path, body, schema, signal, errors = failureSchema) {
 async function inference(path, base, op, profile, signal) {
   if (op !== "run") return exchange(path, { ...base, op }, statusSchema, signal);
   let request;
+  let expected;
   try {
-    request = await readInput(probeSchema, signal);
+    const bound = z.strictObject({ revision: z.string().min(1).max(128), request: probeSchema });
+    const input = await readInput(z.union([probeSchema, bound]), signal);
+    request = input.request ?? input;
+    expected = input.revision;
   } catch {
     return failure("invalid_request");
   }
   const status = await exchange(path, { ...base, op: "status" }, statusSchema, signal);
   if (!status.ok) return status;
+  if (expected && expected !== status.revision) return failure("unauthorized");
   return exchange(path, { ...base, op, profile, revision: status.revision, request }, successSchema(request, status), signal);
 }
 
@@ -83,7 +93,7 @@ async function investigate(path, base, op, signal) {
   }
   const reply = await exchange(path, { ...request, ...base, op }, schema, signal, investigation.failureSchema);
   // 即使宿主把凭据放进了格式合法的会话标识或摘要，也不能将其写入 stdout。
-  if (Object.values(reply).some(value => typeof value === "string" && value.includes(base.token))) {
+  if (base.token && Object.values(reply).some(value => typeof value === "string" && value.includes(base.token))) {
     return failure("invalid_response");
   }
   return reply;
@@ -91,18 +101,24 @@ async function investigate(path, base, op, signal) {
 
 async function main(signal) {
   const [command, op, flag, profile, output, ...rest] = process.argv.slice(2);
+  if (command === "status" && op === "--json" && process.argv.length === 4) {
+    return exchange(await desktopSocket(), { version: 1, scope: "status" }, overview, signal);
+  }
   const session = command === "investigation";
   const valid = session ? ["status", "send", "get"].includes(op) :
     command === "inference" && ["status", "models", "run"].includes(op);
-  if (!valid || flag !== "--profile" || profile !== "gworkloop" || output !== "--json" || rest.length) {
+  const simple = flag === "--json" && process.argv.length === 5;
+  if (!valid || (!simple && (flag !== "--profile" || profile !== "gworkloop" || output !== "--json" || rest.length))) {
     return failure("invalid_request");
   }
-  const path = session ? process.env.GWORKLOOP_SESSION_SOCKET : process.env.GWORKLOOP_HCODE_SOCKET;
+  const configured = session ? process.env.GWORKLOOP_SESSION_SOCKET : process.env.GWORKLOOP_HCODE_SOCKET;
   const token = session ? process.env.GWORKLOOP_SESSION_TOKEN : process.env.GWORKLOOP_HCODE_TOKEN;
+  const local = configured === undefined && token === undefined;
+  const path = local ? await desktopSocket() : configured;
   if (!path || !isAbsolute(path) || process.platform === "win32" || Buffer.byteLength(path) > SOCKET_PATH_BYTES) return failure("unavailable");
-  if (!token) return failure("unauthorized");
-  const base = { version: 1, token };
-  return session ? investigate(path, base, op, signal) : inference(path, base, op, profile, signal);
+  if (!local && !token) return failure("unauthorized");
+  const base = local ? { version: 1, scope: command } : { version: 1, token };
+  return session ? investigate(path, base, op, signal) : inference(path, base, op, "gworkloop", signal);
 }
 
 const controller = new AbortController();

@@ -8,7 +8,9 @@ import { registerInferenceIpc } from "./ipc.js";
 it("仅主窗口受信顶层页面可管理授权，预加载和远程均无推理执行入口", async () => {
   const handlers = new Map<string, Parameters<IpcMain["handle"]>[1]>();
   const ipc: Pick<IpcMain, "handle"> = { handle: (name, callback) => handlers.set(name, callback) };
-  const host = { status: vi.fn(), enable: vi.fn(), revoke: vi.fn() };
+  const status = { revision: "test", source: "codex" };
+  const host = { status: vi.fn().mockReturnValue(status), revoke: vi.fn(),
+    enable: vi.fn().mockResolvedValue({ ...status, socket: "/tmp/mock", token: "mock" }) };
   const url = "file:///app/index.html";
   const mainFrame = { url };
   const sender = { mainFrame };
@@ -25,7 +27,8 @@ it("仅主窗口受信顶层页面可管理授权，预加载和远程均无推�
     mainFrame.url = url + ".evil";
     expect(() => handler({ sender, senderFrame: mainFrame })).toThrow();
     mainFrame.url = url;
-    await handler({ sender, senderFrame: mainFrame });
+    const reply = await handler({ sender, senderFrame: mainFrame });
+    if (!name.endsWith(":revoke")) expect(reply).toEqual(status);
   }
   for (const method of Object.values(host)) expect(method).toHaveBeenCalledTimes(1);
 });

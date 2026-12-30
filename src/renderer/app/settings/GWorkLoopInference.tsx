@@ -5,14 +5,11 @@ import { INFERENCE_SOURCES, type InferenceConfig, type InferenceStatus } from "@
 import { hcode } from "../bridge";
 import { WorkLoopModelPicker } from "./WorkLoopModelPicker";
 import { WorkLoopEffortSummary } from "./WorkLoopEffort";
-import { grantAction, GrantSection, GrantToken, useLocalGrant, type GrantChannels } from "./LocalGrant";
+import { grantAction, GrantSection, useLocalGrant, type GrantChannels } from "./LocalGrant";
 
 const CHANNELS: GrantChannels<InferenceConfig, InferenceStatus> = {
   status: () => hcode.invoke("inference:status"),
-  async enable(config) {
-    const { token, ...status } = await hcode.invoke("inference:enable", config);
-    return { status, token };
-  },
+  enable: config => hcode.invoke("inference:enable", config),
   revoke: () => hcode.invoke("inference:revoke"),
   errors: { read: "无法读取分析状态，请重试。", enable: "无法确认启用，请刷新状态并检查模型、推理强度和本机权限。" },
 };
@@ -27,8 +24,6 @@ export function GWorkLoopInference() {
         <div key={view.status.revision} className="space-y-2 break-all rounded-lg border border-border/60 bg-surface p-3">
           <p className="font-medium">{INFERENCE_SOURCES[view.status.source]} · {view.status.selection}</p>
           <WorkLoopEffortSummary source={view.status.source} effort={view.status.effort} />
-          <p className="select-text font-mono text-ui-xs">GWORKLOOP_HCODE_SOCKET={view.status.socket}</p>
-          <GrantToken label="GWORKLOOP_HCODE_TOKEN=" token={view.token} />
         </div>
       )}
       {view && !view.enabled && (

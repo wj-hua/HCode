@@ -1,21 +1,57 @@
-// 桌面专属入口。两个任务各自维护模型偏好和授权，不改普通会话的全局设置。
+// HCode CLI 的桌面设置入口。两个任务各自维护模型偏好和授权，不改普通会话的全局设置。
+import { useEffect, useState } from "react";
+import { BookOpen, SlidersHorizontal } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs.js";
+import { HCodeCliGuide } from "./HCodeCliGuide";
+import { hcode } from "../bridge";
 import { GWorkLoopInference } from "./GWorkLoopInference";
 import { GWorkLoopInvestigation } from "./GWorkLoopInvestigation";
 
+export const HCODE_CLI_TITLE = "HCode CLI";
+
+function connectionLabel(available?: boolean) {
+  if (available === undefined) return "正在检测本机 CLI…";
+  return available ? "本机 CLI 已就绪" : "本机 CLI 不可用，请检查权限后重启 HCode";
+}
+
 export function GWorkLoopSettings() {
+  const [available, setAvailable] = useState<boolean>();
+  useEffect(() => {
+    let active = true;
+    void hcode.invoke("workloop:available").then(
+      value => { if (active) setAvailable(value); },
+      () => { if (active) setAvailable(false); },
+    );
+    return () => { active = false; };
+  }, []);
   return (
     <div className="min-w-0 space-y-4">
       <header className="space-y-1">
-        <h3 className="text-base font-semibold">GWorkLoop</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-semibold">{HCODE_CLI_TITLE}</h3>
+          <span role="status" className="text-ui-xs">{connectionLabel(available)}</span>
+        </div>
         <p className="text-ui-sm leading-relaxed text-foreground/85">
-          本机分别记住两类任务的模型和推理强度，普通会话不受影响。每项需单独启用，退出 HCode 后授权失效。
+          通过命令行查询状态、分类消息、发起和续接项目排查。同一系统账号下的程序可使用已启用的能力并消耗额度，排查时可能向模型发送项目内容。
         </p>
       </header>
-      <GWorkLoopInference />
-      <GWorkLoopInvestigation />
-      <p className="text-ui-xs leading-relaxed text-foreground/85">
-        只把令牌交给可信的本机程序。持有排查令牌的程序可以指定本机目录，允许修复后可写入。更换来源、模型或推理强度前请先撤销对应授权。
-      </p>
+      <Tabs defaultValue="settings" className="min-w-0 gap-4">
+        <TabsList aria-label="HCode CLI" className="max-w-full border border-border/60 bg-surface">
+          <TabsTrigger value="settings" className="px-3 data-[state=active]:bg-background data-[state=active]:shadow-sm motion-reduce:transition-none"><SlidersHorizontal />能力配置</TabsTrigger>
+          <TabsTrigger value="guide" className="px-3 data-[state=active]:bg-background data-[state=active]:shadow-sm motion-reduce:transition-none"><BookOpen />调用指南</TabsTrigger>
+        </TabsList>
+        {/* 查看示例不应丢失正在编辑的模型选择、修复选项或回查用的请求号。 */}
+        <TabsContent value="settings" forceMount className="min-w-0 space-y-4 data-[state=inactive]:hidden">
+          <GWorkLoopInference />
+          <GWorkLoopInvestigation />
+          <p className="text-ui-xs leading-relaxed text-foreground/85">
+            两项能力独立启用，退出 HCode 后授权失效。更换来源、模型或推理强度前请先撤销对应授权。
+          </p>
+        </TabsContent>
+        <TabsContent value="guide" forceMount className="min-w-0 data-[state=inactive]:hidden">
+          <HCodeCliGuide />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

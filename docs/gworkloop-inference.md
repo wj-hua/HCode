@@ -1,12 +1,12 @@
-# GWorkLoop 一次性分类推理（v1）
+# HCode CLI 一次性分类推理（v1）
 
 ## 选择轻量分析模型
 
-在桌面端打开「偏好设置 → GWorkLoop → 轻量分析」，选择分析来源、模型和推理强度，再点「启用轻量分析」。不用填写次数，也不用选择项目。HCode 按任务、来源和模型记住手选强度，与[编码重任务](./gworkloop-investigation.md)和普通聊天互不影响。
+在桌面端打开「偏好设置 → HCode CLI → 能力配置 → 轻量分析」，选择分析来源、模型和推理强度，再点「启用轻量分析」。不用填写次数，也不用选择项目。HCode 按任务、来源和模型记住手选强度，与[编码重任务](./gworkloop-investigation.md)和普通聊天互不影响。
 
 首次选择模型时，若模型支持 `low`，轻量分析会预选该档。也可以选择「CLI 默认」或「服务默认」，此时 HCode 不传强度参数，后续仍记住这个选择。Codex 轻量分析忽略用户配置，不会读取普通聊天的强度偏好。可选档位来自 CLI 模型目录或自定义 API 的模型配置。没有可确认的档位时，选择器置灰并使用默认值。已保存的档位失效时，请重新选择后启用。
 
-启用后卡片显示本次绑定的强度，GWorkLoop 请求不能覆盖它。需要更改时，只撤销并重新启用轻量分析，再更新对应连接信息。
+启用后卡片显示本次绑定的强度，调用方不能覆盖它。需要更改时，只撤销并重新启用轻量分析，CLI 会重新读取状态。
 
 | 分析来源 | 准备工作 | 运行方式 |
 | --- | --- | --- |
@@ -26,31 +26,39 @@ CLI 路径无需另填 API Key。HCode 在启用前检查可执行文件和模�
 
 ## 本机连接
 
-启动 HCode 时默认关闭。启用后创建专用目录（0700）及 Unix socket（0600），不监听 TCP。任何持有令牌的本机程序都能向所选模型发送分类证据，可能消耗账号额度或产生费用。令牌不能用来读取渠道密钥、改模型、传系统提示词、指定工作目录或访问会话历史。只把路径和令牌交给可信的本机进程，避免写入命令历史、配置文件、日志、截图或共享剪贴板。
+启动 HCode 时两项能力默认关闭。启用轻量分析后，**同一系统账号下的任何本机程序都能提交分类证据并消耗模型额度**。无需配对、令牌或项目授权。程序不能通过此接口读取密钥、修改模型、传系统提示词、指定工作目录或访问会话历史。
 
-每次启用生成新的 256 位随机令牌，仅在启用后的当前页面可展开查看。离开页面会隐藏令牌，连接仍有效。切换模型前点「撤销授权」，再选择新模型并启用。撤销、重新启用、修改对应 CLI 路径、保存使用中的 API 渠道或退出 HCode 都会使旧令牌和版本失效并中止在途推理。HCode 不创建聊天记录，不把原始输入输出写入日志。CLI 和服务商的数据处理取决于各自的配置与政策。
+[桌面入口](../src/main/workLoop/local.ts)在当前用户的私有目录（0700）发布 `~/.hcode-gworkloop/endpoint.json`（0600），只记录地址和协议版本。命令每次检查所有权和权限，通过私有 Unix socket（0600）连接，不监听 TCP。开发环境使用独立目录，调用未打包的桌面端时设置 `HCODE_CLI_DEV=1`。
 
-## 从仓库运行 CLI
+撤销、重新启用、修改对应 CLI 路径、保存使用中的 API 渠道或退出 HCode 都会使旧版本失效并中止在途推理。重启后需重新启用。HCode 不创建分类聊天记录，不把原始输入输出写入日志。CLI 和服务商的数据处理取决于各自的配置与政策。
 
-使用已安装项目依赖的 Node 24+。只从进程环境读取 `GWORKLOOP_HCODE_SOCKET` 和 `GWORKLOOP_HCODE_TOKEN`。可在独立的 zsh 子 shell 中交互录入，结束后变量随子 shell 释放。以下示例会实际向所选模型发送一次请求。
+## 从 HCode CLI 调用
+
+在「偏好设置 → HCode CLI → 调用指南」可复制命令和单行 JSON 示例。复制不会执行命令或调用模型。新请求请使用新的 UUID。
+
+使用 Node 24+。macOS 应用自带命令，GWorkLoop 自动查找默认安装位置。若要在当前终端直接输入 `hcode`，可执行以下命令。状态检查不调用模型。
 
 ```zsh
-(
-  read -r 'GWORKLOOP_HCODE_SOCKET?Socket 路径：'
-  read -rs 'GWORKLOOP_HCODE_TOKEN?本次令牌：'
-  print
-  export GWORKLOOP_HCODE_SOCKET GWORKLOOP_HCODE_TOKEN
-  node scripts/hcode.mjs inference status --profile gworkloop --json
-  node scripts/hcode.mjs inference models --profile gworkloop --json
-  node scripts/hcode.mjs inference run --profile gworkloop --json <<'JSON'
-{"version":1,"requestId":"9e89e644-376d-4b90-a4a0-440d7b91dc99","purpose":"classify","schema":"triage-probe.v1","evidence":[{"id":"m1","text":"点击保存时崩溃"},{"id":"m2","text":"重新打开后仍能复现"}],"maxOutputTokens":256}
-JSON
-)
+export PATH="/Applications/HCode.app/Contents/Resources/bin:$PATH"
+hcode status --json
+hcode inference status --json
 ```
 
-`run` 只从 stdin 读取一条内层 request，读到 EOF 后先查 status 取得版本，再用新连接提交。每个新请求生成独立 UUID。stdout 仅一行 JSON，成功退出码 0，失败退出码 1。CLI 不自动重试。断开连接会取消推理。每个通道一次处理一笔请求，CLI 全程和宿主每个连接分别限时 60 秒。
+总览返回 `desktopVersion`、`analysis` 和 `coding`，未启用的能力为 null。分别查询各通道状态可取当前授权版本。运行 `hcode inference run --json` 时从标准输入传入下文的 `request`。需要预览确认的客户端应传 `{revision, request}`，CLI 先核对预览版本，发现变化就拒绝发送。实际执行会消耗模型额度。仓库已安装依赖时，命令名也可换成 `node scripts/hcode.mjs`。
 
-## 直接对接 Unix socket
+以下示例会实际向所选模型发送一次请求。
+
+```zsh
+hcode inference run --json <<'JSON'
+{"version":1,"requestId":"9e89e644-376d-4b90-a4a0-440d7b91dc99","purpose":"classify","schema":"triage-probe.v1","evidence":[{"id":"m1","text":"点击保存时崩溃"},{"id":"m2","text":"重新打开后仍能复现"}],"maxOutputTokens":256}
+JSON
+```
+
+`run` 只从 stdin 读取一条请求，读到 EOF 后先查 status 取得版本，再用新连接提交。每个新请求生成独立 UUID。stdout 仅一行 JSON，成功退出码 0，失败退出码 1。CLI 不自动重试。断开连接会取消推理。每个通道一次处理一笔请求，CLI 全程和宿主每个连接分别限时 60 秒。
+
+## 宿主内部 Socket 协议
+
+桌面设置只接收启用状态。以下为主进程的内部传输格式，CLI 调用方无需提供令牌或地址。
 
 每连接一个请求、一个响应，均为单行 UTF-8 JSON 加 LF，含 LF 最多 65536 字节。发送后保持双向连接，不能半关闭写端。收到完整响应后由宿主关闭。字段严格匹配，以下对象用 TypeScript 表示。
 
@@ -90,7 +98,7 @@ Run 原样带回 revision，过期版本或令牌返回 unauthorized，旧 socke
 
 ## 隔离测试宿主
 
-从仓库根运行 `pnpm exec vitest run src/main/inference`。[渠道与协议测试](../src/main/inference/host.test.ts)覆盖真实 Unix 回环和仓库命令行，[本机 CLI 测试](../src/main/inference/cli.test.ts)用临时可执行替身验证参数、输入、回执、用量和撤销。无需启动 Electron 或访问本机渠道。
+从仓库根运行 `pnpm exec vitest run src/main/inference src/main/workLoop`。[渠道与协议测试](../src/main/inference/host.test.ts)覆盖真实 Unix 回环和仓库命令行，[本机 CLI 测试](../src/main/inference/cli.test.ts)用临时可执行替身验证参数、输入、回执、用量和撤销。无需启动 Electron 或访问本机渠道。
 
 [host.ts](../src/main/inference/host.ts) 导出 `InferenceHost`。以下示例使用同一测试文件中的 `store`、`stream`、`cli` 和 `probe` 替身与辅助函数。第二参数可指定有写权限的短绝对路径，完整 socket 路径最多 103 字节。不要打印授权返回值。
 

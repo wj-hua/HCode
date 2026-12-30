@@ -56,6 +56,7 @@ export class InvestigationHost {
   constructor(
     private readonly runner: Pick<InvestigationRunner, "ready" | "projectIdentity" | "capabilities" | "occupied" | "run">,
     private readonly root = "/tmp",
+    private readonly approveRepair?: (path: string, text: string, signal: AbortSignal) => Promise<boolean>,
   ) {}
 
   /** 状态读取绝不重新交付令牌。 */
@@ -119,10 +120,10 @@ export class InvestigationHost {
       listener.close();
       throw new Error("授权已变更");
     }
-    const status = { ...config, ...capabilities, revision, socket: listener.socket };
+    const status = { ...config, ...capabilities, revision };
     const token = issueToken();
     this.active = { status, token, projects: new Map(), close: listener.close };
-    return { ...status, token };
+    return { ...status, socket: listener.socket, token };
   }
 
   /** 按请求路径隔离，目录被移除或替换时作废原任务。只有受理后才留存新项目。 */
@@ -133,6 +134,13 @@ export class InvestigationHost {
     if (!identity) return null;
     if (previous?.identity === identity) return previous;
     return { identity, receipts: previous?.receipts ?? new Map(), sessions: new Map() };
+  }
+
+  /** 同账号入口沿用原协议，调用方不能注入凭据、绕过策略或指定模型。 */
+  localRequest(request: Record<string, unknown>) {
+    const auth = this.active;
+    if (!auth || (request.policy === "fix_ready" && !this.approveRepair)) return failure("unauthorized");
+    return this.dispatch(auth.status.revision, { ...request, token: auth.token });
   }
 
   /** 全程同步。从查重到登记回执之间没有 await，并发请求无法重复派发。 */
@@ -180,6 +188,22 @@ export class InvestigationHost {
     const { source, model, effort } = auth.status;
     const { policy, text, resumeSessionId, projectPath } = input;
     const { project, controller } = task;
+    // 先认领再等审批，避免同一请求弹出两次。窗口关闭、拒绝或目录已被替换均禁止启动。
+    if (policy === "fix_ready" && this.approveRepair) {
+      const approved = await this.approveRepair(projectPath, text, controller.signal).catch(() => {
+        console.warn("未能完成本机修复确认");
+        return false;
+      });
+      if (controller.signal.aborted || this.active !== auth) {
+        if (auth.running === task) auth.running = undefined;
+        return;
+      }
+      if (!approved || !this.runner.ready() || this.runner.projectIdentity(projectPath) !== project.identity) {
+        auth.running = undefined;
+        receipt.state = "cancelled";
+        return;
+      }
+    }
     const { sessionKey, ...result } = await this.runner.run({
       source, model, effort, projectPath, projectIdentity: project.identity, policy, text, resumeSessionId,
     }, controller.signal, sessionId => { receipt.sessionId = sessionId; });

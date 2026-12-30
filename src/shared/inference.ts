@@ -1,4 +1,4 @@
-// GWorkLoop 两类任务共用来源名称，各自限定可用能力。临时令牌只在启用成功时返回。
+// GWorkLoop 两类任务共用来源名称，各自限定可用能力。连接凭据仅供主进程使用。
 import { GEMINI_MODEL_PREFIX } from "./agyModels.js";
 import type { ModelOption } from "./types.js";
 
@@ -45,9 +45,9 @@ export interface InferenceConfig {
 
 export interface InferenceStatus extends InferenceConfig {
   revision: string;
-  socket: string;
 }
 
 export interface InferenceGrant extends InferenceStatus {
+  socket: string;
   token: string;
 }

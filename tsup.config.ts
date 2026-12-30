@@ -16,6 +16,9 @@ const shared = {
 
 export default defineConfig([
   { ...shared, entry: { index: "src/main/index.ts" }, outDir: "out/main", format: "esm", clean: true },
+  // 独立命令不依赖仓库或桌面 ASAR 内的模块。
+  { ...shared, entry: { hcode: "scripts/hcode.mjs" }, outDir: "out/cli", format: "esm", clean: true,
+    noExternal: [/^zod/], outExtension: () => ({ js: ".mjs" }), sourcemap: false },
   // preload 在 sandbox 下只能是 CommonJS
   { ...shared, entry: { index: "src/preload/index.ts" }, outDir: "out/preload", format: "cjs", clean: true },
 ]);

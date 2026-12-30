@@ -25,6 +25,7 @@ interface Authorization {
   cli?: CliRoute;
   used: Set<string>;
   busy: boolean;
+  cancelled: AbortController;
   close: () => void;
 }
 
@@ -59,6 +60,7 @@ export class InferenceHost {
     this.generation++;
     const previous = this.active;
     this.active = undefined;
+    previous?.cancelled.abort();
     previous?.close();
   }
 
@@ -90,12 +92,20 @@ export class InferenceHost {
         listener.close();
         throw new Error("授权已变更");
       }
-      const status = { ...config.data, revision, socket: listener.socket };
-      this.active = { status, token, model, cli, used: new Set(), busy: false, close: listener.close };
-      return { ...status, token };
+      const status = { ...config.data, revision };
+      this.active = { status, token, model, cli, used: new Set(), busy: false, cancelled: new AbortController(), close: listener.close };
+      return { ...status, socket: listener.socket, token };
     } catch {
       throw new Error("无法启用推理，请检查模型来源、推理强度和 Unix socket 权限");
     }
+  }
+
+  /** 仅供同账号私有套接字入口调用，不向调用方返回兼容通道的令牌。 */
+  localRequest(request: Record<string, unknown>, signal: AbortSignal) {
+    const auth = this.active;
+    if (!auth) return failure("unauthorized");
+    return this.dispatch(auth.status.revision, { ...request, token: auth.token },
+      AbortSignal.any([signal, auth.cancelled.signal]));
   }
 
   private async dispatch(revision: string, raw: unknown, signal: AbortSignal) {

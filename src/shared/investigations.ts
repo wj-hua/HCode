@@ -1,4 +1,4 @@
-// GWorkLoop 排查会话的桌面授权契约，与一次性分类授权互不通用。令牌仅在启用成功时交付一次。
+// GWorkLoop 排查会话的桌面授权契约，与一次性分类授权互不通用。连接凭据仅供主进程使用。
 import type { WorkLoopCodingSource } from "./inference.js";
 
 export interface InvestigationConfig {
@@ -14,9 +14,9 @@ export interface InvestigationStatus extends InvestigationConfig {
   /** 仅当所选工具无法隔离只读任务时标记，旧版宿主默认支持。 */
   allowDiagnose?: false;
   revision: string;
-  socket: string;
 }
 
 export interface InvestigationGrant extends InvestigationStatus {
+  socket: string;
   token: string;
 }

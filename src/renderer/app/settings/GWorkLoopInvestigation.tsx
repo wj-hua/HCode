@@ -9,14 +9,11 @@ import { hcode } from "../bridge";
 import { useAppStore } from "../store/appStore";
 import { WorkLoopModelPicker } from "./WorkLoopModelPicker";
 import { WorkLoopEffortSummary } from "./WorkLoopEffort";
-import { grantAction, GrantSection, GrantToken, useLocalGrant, type GrantChannels } from "./LocalGrant";
+import { grantAction, GrantSection, useLocalGrant, type GrantChannels } from "./LocalGrant";
 
 const CHANNELS: GrantChannels<InvestigationConfig, InvestigationStatus> = {
   status: () => hcode.invoke("investigation:status"),
-  async enable(config) {
-    const { token, ...status } = await hcode.invoke("investigation:enable", config);
-    return { status, token };
-  },
+  enable: config => hcode.invoke("investigation:enable", config),
   revoke: () => hcode.invoke("investigation:revoke"),
   errors: { read: "无法读取排查状态，请重试。", enable: "无法确认启用，请刷新状态并检查编码模型、推理强度和本机权限。" },
 };
@@ -35,7 +32,7 @@ function GrantForm({ source, model, effort, pending, enable }: {
   const agy = useAppStore(state => state.agentStatuses?.find(status => status.kind === "agy"));
   const repairOnly = source === "agy" && agy?.found && !agyReadOnlySupported(agy.version, hcode.platform);
   const disabled = pending || !model || (repairOnly && !allowFix);
-  const fixHint = source === "api" ? "写入和删除文件均需逐次审批。" : "所选 CLI 可写入项目，需要审批的操作仍由你决定。";
+  const fixHint = source === "api" ? "确认修复后，写入和删除文件仍需逐次审批。" : "每次修复都需在 HCode 确认目标目录和任务。";
   return (
     <>
       {source === "api" && <p className="w-full leading-relaxed text-foreground/85">{API_NOTICE}</p>}
@@ -59,7 +56,7 @@ function GrantForm({ source, model, effort, pending, enable }: {
 /** 已启用后使用握手返回的能力，避免本机 CLI 刷新导致界面错误显示为支持只读。 */
 function permissionLabel(status: InvestigationStatus) {
   if (status.allowDiagnose === false) return "仅支持经确认的修复";
-  return status.allowFix ? "允许只读排查和修复" : "仅允许只读排查";
+  return status.allowFix ? "允许只读排查，修复需逐次确认" : "仅允许只读排查";
 }
 
 export function GWorkLoopInvestigation() {
@@ -67,15 +64,13 @@ export function GWorkLoopInvestigation() {
   const { view, pending, change } = grant;
   return (
     <GrantSection title="编码重任务" icon={CodeXml} grant={grant}
-      description="GWorkLoop 按任务传入绑定的项目目录。默认不允许修复，续接时沿用原会话模型。">
+      description="调用方指定项目目录。默认只读排查，修复需单独开启并逐次确认。续接时沿用原会话模型。">
       {view?.enabled && (
         <div key={view.status.revision} className="space-y-2 break-all rounded-lg border border-border/60 bg-surface p-3">
           <p className="font-medium">{CODING_SOURCES[view.status.source]} · {view.status.model}</p>
           <WorkLoopEffortSummary source={view.status.source} effort={view.status.effort} />
           {view.status.source === "api" && <p>{API_NOTICE}</p>}
           <p>{permissionLabel(view.status)}，仅可续接同一项目内本次启用后成功的会话。</p>
-          <p className="select-text font-mono text-ui-xs">Socket 路径 {view.status.socket}</p>
-          <GrantToken label="排查令牌 " token={view.token} />
         </div>
       )}
       {view && !view.enabled && (

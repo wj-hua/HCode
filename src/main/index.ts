@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { WORKLOOP_CLI_SOURCES, type WorkLoopCli } from "../shared/inference.js";
+import { desktopGuard } from "./util/desktopGuard.js";
+import { startLocalCli } from "./workLoop/local.js";
+import { approveRepair } from "./workLoop/approval.js";
 import { InferenceHost } from "./inference/host.js";
 import { registerInferenceIpc } from "./inference/ipc.js";
 import { InvestigationRunner } from "./investigations/sessionRunner.js";
@@ -451,7 +454,7 @@ async function bootstrap() {
     },
   });
   handle("chat:send", (params) => execution!.send(params));
-  // GWorkLoop 通过专用授权进入所选编码会话，不复用远程操控通道，也不提供委派和记忆工具。
+  // HCode CLI 通过专用授权进入所选编码会话，不复用远程操控通道，也不提供委派和记忆工具。
   investigationRunner = new InvestigationRunner({
     execution, agents,
     conversationPath: conversationWorkspace.path,
@@ -461,7 +464,16 @@ async function bootstrap() {
       sendToWindow("sessions:externalRequestsAvailable", undefined);
     },
   });
-  const investigations = new InvestigationHost(investigationRunner);
+  const investigations = new InvestigationHost(investigationRunner, undefined,
+    (path, text, signal) => approveRepair(mainWindow, path, text, signal));
+  const localCli = process.platform === "win32" ? undefined :
+    await startLocalCli(app.getPath("home"), app.getVersion(), inference, investigations, !app.isPackaged)
+      .catch(error => console.warn("本机 CLI 自动发现不可用", (error as NodeJS.ErrnoException).code ?? "目录不可用"));
+  const requireLocalDesktop = desktopGuard(() => mainWindow, desktopEntry, "仅主窗口可查询本机 CLI 状态");
+  ipcMain.handle("workloop:available", event => {
+    requireLocalDesktop(event);
+    return localCli?.available() ?? false;
+  });
   registerInvestigationIpc(ipcMain, () => mainWindow, investigations, desktopEntry);
   // 插话只进入用户自己的普通回合；协作占用的会话由协作流程驱动，退回队列等其结束
   handle("chat:steer", async (params) => {
@@ -828,6 +840,7 @@ async function bootstrap() {
     }
   });
   app.on("before-quit", () => {
+    localCli?.close();
     inference.revoke();
     investigations.revoke();
     terminals.dispose();
