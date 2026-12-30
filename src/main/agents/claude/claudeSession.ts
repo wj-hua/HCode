@@ -128,6 +128,7 @@ export class ClaudeSession {
 
   private readonly projector = new ClaudeRowProjector();
   private activeQuery: Query | null = null;
+  private confirmedId?: string;
   private input: InputQueue<SDKUserMessage> | null = null;
   private state: ChatRunState = "idle";
   private error: string | undefined;
@@ -238,9 +239,13 @@ export class ClaudeSession {
     }));
   }
 
-  send(text: string, images: readonly ImageInput[] = [], files: readonly FileInput[] = [], executionTurnId: string = randomUUID()) {
+  send(text: string, images: readonly ImageInput[] = [], files: readonly FileInput[] = [], executionTurnId: string = randomUUID(), confirmedId?: string) {
     if (this.closed) throw new Error("会话已关闭");
+    if (confirmedId && (this.sessionId || this.activeQuery) && this.sessionId !== confirmedId) {
+      throw new Error("Claude 会话身份已变化，不能交付任务");
+    }
     this.lifecycle.begin(executionTurnId);
+    this.confirmedId = confirmedId;
     this.promptSuggestions.begin(executionTurnId, this.sessionId, !this.research && this.permissionMode !== 'plan', !this.activeQuery);
     this.clearIdleTimer();
     this.error = undefined;
@@ -330,7 +335,9 @@ export class ClaudeSession {
       prompt: input,
       options: {
         cwd: this.projectPath,
+        // sessionId 仅供新建，续接禁止同时指定这两个 SDK 选项，否则会变成分叉语义。
         ...(this.sessionId ? { resume: this.sessionId } : {}),
+        ...(!this.sessionId && this.confirmedId ? { sessionId: this.confirmedId } : {}),
         pathToClaudeCodeExecutable: this.host.claudePath,
         // Claude Code 2.1.x 默认不给 SDK 会话提供任务工具，开启后模型才会产出 TaskCreate/TaskUpdate，
         // 由投影器汇总成待办卡片；研究回合 tools: [] 不受影响，用户显式设置的值优先。
@@ -397,6 +404,12 @@ export class ClaudeSession {
   }
 
   private handleMessage(message: SDKMessage) {
+    // 初始化和最终结果都必须属于已登记的会话，不能把其他会话写入派发记录。
+    const identityEvent = message.type === "result" || (message.type === "system" && message.subtype === "init");
+    if (this.confirmedId && identityEvent && message.session_id !== this.confirmedId) {
+      this.activeQuery?.close();
+      throw new Error("Claude 返回的会话身份与登记不一致");
+    }
     if (message.type === "user" && "isReplay" in message && message.isReplay && message.uuid && this.deliverSteer(message.uuid)) return;
     if (this.responseMetrics.consume(message)) this.emitState();
     if (message.type === "system" && message.subtype === "commands_changed") {

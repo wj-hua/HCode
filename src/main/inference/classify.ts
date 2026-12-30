@@ -1,5 +1,6 @@
-// 一次性分类。只接受已校验的证据，不创建 Agent、会话、项目或工具，也不向外转发分片。
+// 一次性分类。只接受已校验的证据，不创建 HCode 会话或项目，也不向外转发分片。
 import { ApiStreamError, complete, type ApiTurn } from "../agents/api/client.js";
+import { classifyCli, type CliRoute } from "./cli.js";
 import { failure, resultSchema, usageSchema, type Probe } from "./protocol.js";
 
 const instructions = [
@@ -13,26 +14,38 @@ const instructions = [
 
 type Route = Pick<ApiTurn, "channel" | "model">;
 
-/** 等待 SDK 正常结束才解析，异常只映射为协议错误，绝不带出原始异常或响应。 */
-export async function classify(route: Route, request: Probe, signal: AbortSignal) {
-  let output = "";
+const MAX_RESULT_LENGTH = 4096;
+
+/** API 使用模型原生的输出上限。流式错误不交付部分结果。 */
+async function classifyApi(route: Route, input: string, maxOutputTokens: number, signal: AbortSignal) {
+  let text = "";
+  const usage = await complete({
+    ...route, signal, system: instructions, stateless: { maxOutputTokens },
+    messages: [{ role: "user", content: input }],
+    onProgress() { /* 无会话进度 */ },
+    onText(chunk) {
+      if (text.length + chunk.length > MAX_RESULT_LENGTH) throw new ApiStreamError("分类输出超限");
+      text += chunk;
+    },
+  });
+  const tokens = usageSchema.safeParse({ input: usage.inputTokens, output: usage.outputTokens });
+  return { text, usage: tokens.success ? tokens.data : null };
+}
+
+/** API 和本机 CLI 共用相同证据、指令与严格的结果验证，绝不把提供商诊断原文交给调用方。 */
+export async function classify(route: Route | CliRoute, request: Probe, signal: AbortSignal) {
+  const input = JSON.stringify({ evidence: request.evidence });
   try {
-    const usage = await complete({
-      ...route, signal, system: instructions, stateless: { maxOutputTokens: request.maxOutputTokens },
-      messages: [{ role: "user", content: JSON.stringify({ evidence: request.evidence }) }],
-      onProgress() { /* 无会话进度 */ },
-      onText(text) {
-        if (output.length + text.length > 4096) throw new ApiStreamError("分类输出超限");
-        output += text;
-      },
-    });
-    const parsed = resultSchema(request).safeParse(JSON.parse(output));
+    const response = "source" in route
+      ? await classifyCli(route, instructions + "\n" + input, signal)
+      : await classifyApi(route, input, request.maxOutputTokens, signal);
+    if (response.text.length > MAX_RESULT_LENGTH) return failure("invalid_response");
+    const parsed = resultSchema(request).safeParse(JSON.parse(response.text));
     if (!parsed.success) return failure("invalid_response");
-    const tokens = usageSchema.safeParse({ input: usage.inputTokens, output: usage.outputTokens });
-    return { ok: true, result: parsed.data, usage: tokens.success ? tokens.data : null } as const;
+    return { ok: true, result: parsed.data, usage: response.usage } as const;
   } catch (error) {
     if (signal.aborted) return failure("cancelled");
-    if (output || error instanceof SyntaxError || error instanceof ApiStreamError) return failure("invalid_response");
+    if (error instanceof SyntaxError || error instanceof ApiStreamError) return failure("invalid_response");
     return failure("unavailable");
   }
 }

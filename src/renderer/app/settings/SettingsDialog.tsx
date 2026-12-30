@@ -15,8 +15,7 @@ import type { WeixinNotifyStatus } from "@hcode/shared/remoteControl";
 import { errorMessage, useAppStore, type SettingsTab } from "../store/appStore";
 import { toast } from "@/components/ui/toast.js";
 import { hcode, isRemote } from "../bridge";
-import { GWorkLoopInference } from "./GWorkLoopInference";
-import { GWorkLoopInvestigation } from "./GWorkLoopInvestigation";
+import { GWorkLoopSettings } from "./GWorkLoopSettings";
 import {
   isBuiltinSound,
   NOTIFICATION_EVENTS,
@@ -41,6 +40,7 @@ import {
   Sun,
   Moon,
   Code2,
+  Workflow,
   Briefcase,
   Globe,
   Sliders,
@@ -80,6 +80,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "general", label: "通用与外观", desc: "主题、语言、背景与休眠策略", icon: Palette },
   { id: "agents", label: "模型与 CLI", desc: "默认 CLI、模型、权限与 AI 委派", icon: Bot },
   { id: "api", label: "模型提供商", desc: "管理第三方 API 和模型", icon: Code2 },
+  { id: "gworkloop", label: "GWorkLoop", desc: "轻量分析、编码重任务与本机授权", icon: Workflow },
   { id: "memory", label: "记忆", desc: "管理全局和项目记忆", icon: Brain },
   { id: "notifications", label: "通知", desc: "桌面通知、提示音与微信通知", icon: Bell },
   { id: "extensions", label: "MCP 与技能", desc: "上下文扩展与技能工具", icon: Boxes },
@@ -89,7 +90,8 @@ const NAV_ITEMS: NavItem[] = [
 
 const TAB_KEYWORDS: Record<SettingsTab, string[]> = {
   general: ["通用", "常规", "外观", "主题", "浅色", "深色", "暗色", "模式", "编程", "办公", "语言", "中文", "英文", "壁纸", "背景", "模糊", "蒙层", "系统", "休眠", "睡眠", "标签", "标签页", "恢复", "启动", "theme", "wallpaper", "blur", "sleep", "tab", "restore"],
-  agents: ["gworkloop", "推理", "分类", "排查", "授权", "插件", "桥接", "插件地址", "dsh", "api", "渠道", "deepseek", "harness", "模型", "额度", "出口", "ip", "自动刷新", "轮询", "cli", "agent", "claude", "codex", "antigravity", "gemini", "权限", "路径", "版本", "思考", "委派", "effort", "model", "path", "delegation"],
+  agents: ["插件", "桥接", "插件地址", "dsh", "api", "渠道", "deepseek", "harness", "模型", "额度", "出口", "ip", "自动刷新", "轮询", "cli", "agent", "claude", "codex", "antigravity", "gemini", "权限", "路径", "版本", "思考", "委派", "effort", "model", "path", "delegation"],
+  gworkloop: ["gworkloop", "轻量分析", "轻逻辑", "编码重任务", "模型", "推理", "分类", "排查", "授权", "修复", "编码来源", "分析来源", "codex", "claude", "agy", "gemini", "antigravity", "cli", "api"],
   api: ["api", "模型", "提供商", "渠道", "密钥", "第三方", "自定义", "openai", "gemini", "anthropic", "deepseek"],
   memory: ["记忆", "全局", "项目", "memory"],
   notifications: ["通知", "桌面", "微信", "weixin", "wechat", "声音", "提示音", "潇", "试听", "音频", "静音", "sound", "notify", "子会话", "委派", "协作", "subsession"],
@@ -643,15 +645,11 @@ function AgentSection({ kind }: { kind: AgentKind }) {
       </div>
 
       {kind === "claude" && <ClaudeQuotaIpSetting />}
-      {kind === "codex" && !isRemote && <GWorkLoopInvestigation />}
 
       {kind === "api" ? (
-        <>
-          <Button variant="outline" size="sm" className="self-start" onClick={() => useAppStore.getState().setSettingsOpen(true, "api")}>
-            管理模型提供商
-          </Button>
-          {!isRemote && <GWorkLoopInference />}
-        </>
+        <Button variant="outline" size="sm" className="self-start" onClick={() => useAppStore.getState().setSettingsOpen(true, "api")}>
+          管理模型提供商
+        </Button>
       ) : kind === "dsh" ? (
         <HarnessBridgeSetting status={status} />
       ) : (
@@ -1469,7 +1467,7 @@ export function SettingsDialog() {
         {/* 主体两栏布局：左侧导航 + 右侧内容 */}
         <div className="flex flex-1 min-h-0 overflow-hidden">
           {/* 左侧垂直导航栏 */}
-          <nav className="w-52 shrink-0 border-r border-border/60 bg-surface/30 p-3 flex flex-col justify-between select-none">
+          <nav className="w-52 shrink-0 overflow-y-auto border-r border-border/60 bg-surface/30 p-3 flex flex-col justify-between select-none">
             <div className="flex flex-col gap-2">
               {/* 搜索框 */}
               <div className="relative">
@@ -1494,12 +1492,14 @@ export function SettingsDialog() {
               {/* 导航按钮列表 */}
               <div className="flex flex-col gap-1 pt-1">
                 {NAV_ITEMS.map((item) => {
+                  if (item.id === "gworkloop" && isRemote) return null;
                   const Icon = item.icon;
                   const active = tab === item.id;
                   const isMatch = matchesTab(item.id);
                   return (
                     <button
                       key={item.id}
+                      aria-current={active ? "page" : undefined}
                       type="button"
                       onClick={() => setOpen(true, item.id)}
                       className={cn(
@@ -1534,6 +1534,7 @@ export function SettingsDialog() {
             {tab === "api" && <ApiChannels />}
             {tab === "general" && <GeneralTab />}
             {tab === "agents" && <AgentsTab />}
+            {tab === "gworkloop" && !isRemote && <GWorkLoopSettings />}
             {tab === "memory" && <MemoryTab />}
             {tab === "notifications" && <NotificationsTab />}
             {tab === "shortcuts" && <ShortcutsTab />}

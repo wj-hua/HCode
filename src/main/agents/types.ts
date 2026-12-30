@@ -52,7 +52,7 @@ export interface AgentEvents {
 export interface AgentProvider {
   readonly kind: AgentKind;
   getStatus(refresh?: boolean): Promise<AgentStatus>;
-  listModels(): Promise<ModelOption[]>;
+  listModels(refresh?: boolean): Promise<ModelOption[]>;
   listCommands?(projectPath: string, sessionKey?: string, sessionId?: string): Promise<SlashCommandOption[]>;
   /** 订阅额度（5 小时 / 每周）；不支持的 CLI 不实现。 */
   getQuota?(): Promise<AgentQuota>;

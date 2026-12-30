@@ -3,6 +3,7 @@
 // - 受限研究/结构化输出会话仍使用 `agy -p --input-format stream-json --output-format stream-json`（支持 --agent / --json-schema）。
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import type { AgentSendParams } from "../types.js";
 import { AgyAcpProcess, type AgyAcpServerRequest } from "./agyAcpProcess.js";
 import { AgyBackgroundTasks } from "./agyBackgroundTasks.js";
 import { AgyProcess } from "./agyProcess.js";
@@ -138,6 +139,8 @@ export class AgySession {
   private error: string | undefined;
   private protocolError: string | undefined;
   private interruptRequested = false;
+  /** 初始化和登记期间尚未下发本轮内容，不能把旧结果当成本轮回执。 */
+  private promptSent = false;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   private readonly lifecycle: TurnLifecycle;
@@ -231,12 +234,14 @@ export class AgySession {
     this.host.emitRows(this.key, [{ op: "reset", rows: this.projector.snapshot() }]);
   }
 
-  async send(text: string, images: readonly ImageInput[] = [], files: readonly FileInput[] = [], executionTurnId: string = randomUUID()) {
+  async send(text: string, images: readonly ImageInput[] = [], files: readonly FileInput[] = [], executionTurnId: string = randomUUID(),
+    onNativeSession?: AgentSendParams["onNativeSession"]) {
     if (this.closed) throw new Error("会话已关闭");
     this.clearAcpNativeSettleTimer();
     this.acpNativeTurn = false;
     this.acpNativeHasOutput = false;
     this.lifecycle.begin(executionTurnId);
+    this.promptSent = false;
     this.error = undefined;
     this.protocolError = undefined;
     this.activeMetrics().start();
@@ -251,7 +256,7 @@ export class AgySession {
     this.flushNow();
     this.setState("running");
     if (this.transport === "acp") {
-      await this.sendAcp(text, images, files);
+      await this.sendAcp(text, images, files, onNativeSession);
       return;
     }
     try {
@@ -260,10 +265,21 @@ export class AgySession {
       const paths = await this.saveImages(images);
       if (!this.isBusy || this.interruptRequested) return; // 中断仍等待原生退出确认
       const prompt = this.research ? text : withFileReferences(await withProjectFilePaths(text, this.projectPath), files);
+      if (onNativeSession && this.isBusy && !this.interruptRequested) await this.confirmSession(onNativeSession);
+      if (this.process !== agy || !this.isBusy || this.interruptRequested) return;
+      this.promptSent = true;
       agy.sendUser(paths.length > 0 ? `${prompt}${uploadedImagesNote(paths)}` : prompt);
     } catch (error) {
       this.fail(error instanceof Error ? error.message : String(error));
     }
+  }
+
+  /** 受限进程的 init 或 ACP 的 new/load 返回后才能登记。身份不明和宿主拒绝都不得发送正文。 */
+  private async confirmSession(checkpoint: NonNullable<AgentSendParams["onNativeSession"]>) {
+    const id = this.sessionId;
+    if (!id || !isAgyConversationId(id)) throw new Error("agy 未提供有效的原生会话 ID");
+    await checkpoint(id);
+    if (this.sessionId !== id) throw new Error("agy 会话身份已变化");
   }
 
   private activeMetrics() {
@@ -395,7 +411,7 @@ export class AgySession {
       if (metricsChanged || contextChanged) this.emitState();
       this.scheduleFlush();
     } else if (event.event === "result") {
-      if (!this.isBusy || this.interruptRequested) return;
+      if (!this.isBusy || this.interruptRequested || !this.promptSent) return;
       try {
         const native = agyResult(event.result, this.sessionId);
         if (native.result.num_turns <= this.lastResultTurn) return;
@@ -513,7 +529,8 @@ export class AgySession {
     return args;
   }
 
-  private async sendAcp(text: string, images: readonly ImageInput[], files: readonly FileInput[]) {
+  private async sendAcp(text: string, images: readonly ImageInput[], files: readonly FileInput[],
+    onNativeSession?: AgentSendParams["onNativeSession"]) {
     const turnToken = ++this.acpTurnToken;
     this.acpPromptInFlight = true;
     this.acpBackgroundTasks.clearForeground();
@@ -524,7 +541,6 @@ export class AgySession {
       if (!this.isBusy || this.interruptRequested || this.acpTurnToken !== turnToken) return;
       await this.syncAcpSettings(acp);
       if (!this.isBusy || this.interruptRequested || this.acpTurnToken !== turnToken) return;
-      this.hostedTools.beginTurn();
 
       const promptText = withFileReferences(await withProjectFilePaths(text, this.projectPath), files);
       const blocks: JsonRecord[] = [];
@@ -541,8 +557,14 @@ export class AgySession {
       }
       if (blocks.length === 0) blocks.push({ type: "text", text: "" });
 
+      // 文件引用解析可能涉及异步 IO，确认后不得再等待其他准备工作。
+      if (onNativeSession && this.isBusy && !this.interruptRequested && this.acpTurnToken === turnToken) {
+        await this.confirmSession(onNativeSession);
+      }
       if (!this.isBusy || this.interruptRequested || this.acpTurnToken !== turnToken) return;
+      this.hostedTools.beginTurn();
       this.acpMetrics.beginTurn(String(turnToken));
+      this.promptSent = true;
       const result = await acp.request<unknown>("session/prompt", { sessionId: this.sessionId, prompt: blocks }, 0);
       if (!this.isBusy || this.acpTurnToken !== turnToken) return;
       const res = isRecord(result) ? result : {};
@@ -552,6 +574,8 @@ export class AgySession {
         this.settle(Date.now(), { outcome: "interrupted", text: this.projector.acpTurnText() });
         return;
       }
+      // 外部任务会据此开放后续续接。截断、拒绝或缺少原因不能冒充原生正常结束。
+      if (onNativeSession && stopReason !== "end_turn") throw new Error("agy ACP 未确认任务正常完成");
       // 后台任务尚未终结时 session/prompt 会提前返回 end_turn；将仍运行的工具晋升为后台任务持续跟踪。
       this.acpBackgroundTasks.promoteActiveToBackground();
       this.recordAcpTurnUsage(res.usage);
@@ -1028,7 +1052,8 @@ export class AgySession {
       this.clearAcpNativeSettleTimer();
       this.rejectAllAcpPermissions(true);
       if (this.acpProcess) {
-        if (this.acpLaunchedReady()) this.acpProcess.notify("session/cancel", { sessionId: this.sessionId });
+        // 仅登记过身份时还没有 prompt 可以取消，需关闭进程并等待 exit，避免请求永远处于待确认。
+        if (this.acpLaunchedReady() && (!this.acpPromptInFlight || this.promptSent)) this.acpProcess.notify("session/cancel", { sessionId: this.sessionId });
         else this.acpProcess.dispose();
       }
       if (this.acpNativeTurn && !this.acpPromptInFlight) {

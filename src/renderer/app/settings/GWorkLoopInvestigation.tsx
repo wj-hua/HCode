@@ -1,66 +1,85 @@
-// GWorkLoop 排查会话授权。每次只选一个已添加项目，修复权限默认关闭且须单独勾选。
+// 编码任务按请求指定项目。此处只配置编码来源、模型和可否修复，不读取或保存项目目录。
+import { CodeXml } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button.js";
+import { agyReadOnlySupported } from "@hcode/shared/agyModels";
+import { CODING_SOURCES, type WorkLoopCodingSource } from "@hcode/shared/inference";
 import type { InvestigationConfig, InvestigationStatus } from "@hcode/shared/investigations";
-import type { Project } from "@hcode/shared/types";
 import { hcode } from "../bridge";
-import { apiField } from "./apiModelDraft";
+import { useAppStore } from "../store/appStore";
+import { WorkLoopModelPicker } from "./WorkLoopModelPicker";
 import { grantAction, GrantSection, GrantToken, useLocalGrant, type GrantChannels } from "./LocalGrant";
 
-const CHANNELS: GrantChannels<InvestigationConfig, InvestigationStatus, Project[]> = {
+const CHANNELS: GrantChannels<InvestigationConfig, InvestigationStatus> = {
   status: () => hcode.invoke("investigation:status"),
-  options: async () => (await hcode.invoke("projects:list")).filter(project => project.exists && !project.purpose),
   async enable(config) {
     const { token, ...status } = await hcode.invoke("investigation:enable", config);
     return { status, token };
   },
   revoke: () => hcode.invoke("investigation:revoke"),
-  errors: { read: "无法读取授权或项目，请重试。", enable: "未能确认启用，请刷新状态并检查项目目录和本机权限。" },
+  errors: { read: "无法读取排查状态，请重试。", enable: "无法确认启用，请刷新状态并检查编码来源、模型和本机权限。" },
 };
 
-function GrantForm({ projects, pending, enable }: {
-  projects: Project[];
+const API_NOTICE = "所读项目内容会发送至所选 API 渠道。可列目录和读取文件，不能执行命令。";
+
+/** 仅在已经读到 agy 安装信息时提示版本限制，实际启用范围始终由主进程复核。 */
+function GrantForm({ source, model, pending, enable }: {
+  source: WorkLoopCodingSource;
+  model: string;
   pending: boolean;
   enable: (config: InvestigationConfig) => void;
 }) {
-  const [projectPath, setProjectPath] = useState("");
   const [allowFix, setAllowFix] = useState(false);
-  if (!projects.length) return <p>请先在侧栏添加本地项目。</p>;
+  const agy = useAppStore(state => state.agentStatuses?.find(status => status.kind === "agy"));
+  const repairOnly = source === "agy" && agy?.found && !agyReadOnlySupported(agy.version, hcode.platform);
+  const disabled = pending || !model || (repairOnly && !allowFix);
+  const fixHint = source === "api" ? "写入和删除文件均需逐次审批。" : "所选 CLI 可写入项目，需要审批的操作仍由你决定。";
   return (
-    <div className="space-y-3">
-      <label className="block min-w-0 space-y-1">
-        <span>授权项目</span>
-        <select className={apiField} value={projectPath} disabled={pending} onChange={event => setProjectPath(event.target.value)}>
-          <option value="">请选择一个已添加的项目</option>
-          {projects.map(project => <option key={project.path} value={project.path}>{project.name} · {project.path}</option>)}
-        </select>
-      </label>
-      <label className="flex items-start gap-2">
-        <input type="checkbox" className="mt-1" checked={allowFix} disabled={pending} onChange={event => setAllowFix(event.target.checked)} />
-        <span>同时允许修复。Codex 可在项目内写入，需要审批的操作仍由你在 HCode 会话中决定。</span>
-      </label>
-      <Button type="button" className={grantAction} disabled={pending || !projectPath}
-        onClick={() => enable({ projectPath, allowFix })}>启用排查会话</Button>
-    </div>
+    <>
+      {source === "api" && <p className="w-full leading-relaxed text-foreground/85">{API_NOTICE}</p>}
+      {repairOnly && (
+        <p role="status" className="w-full leading-relaxed">
+          当前 agy 版本无法保证只读。若要只读排查，请切换编码来源。
+        </p>
+      )}
+      <div className="flex w-full flex-wrap items-center justify-between gap-3">
+        <label className="flex min-w-0 flex-[1_1_16rem] items-start gap-2 leading-relaxed">
+          <input type="checkbox" className="mt-1" checked={allowFix} disabled={pending} onChange={event => setAllowFix(event.target.checked)} />
+          <span>{repairOnly ? "允许修复" : "同时允许修复"}。{fixHint}</span>
+        </label>
+        <Button type="button" size="sm" className={grantAction} disabled={disabled}
+          onClick={() => enable({ source, allowFix, model })}>启用排查会话</Button>
+      </div>
+    </>
   );
+}
+
+/** 已启用后使用握手返回的能力，避免本机 CLI 刷新导致界面错误显示为支持只读。 */
+function permissionLabel(status: InvestigationStatus) {
+  if (status.allowDiagnose === false) return "仅支持经确认的修复";
+  return status.allowFix ? "允许只读排查和修复" : "仅允许只读排查";
 }
 
 export function GWorkLoopInvestigation() {
   const grant = useLocalGrant(CHANNELS);
   const { view, pending, change } = grant;
   return (
-    <GrantSection title="GWorkLoop 排查会话授权" grant={grant} description={
-      "任何持有令牌的本机程序都能在所选项目中发起 Codex 会话，会消耗 Codex 额度。默认只读，提权请求会被拒绝，最多同时运行一条。" +
-      "只能续接本次授权内成功的会话，不能读取其他会话或项目。撤销、移除该项目或退出 HCode 后令牌失效，并中断运行中的排查。"}>
+    <GrantSection title="编码重任务" icon={CodeXml} grant={grant}
+      description="GWorkLoop 按任务传入绑定的项目目录。默认不允许修复，续接时沿用原会话模型。">
       {view?.enabled && (
         <div key={view.status.revision} className="space-y-2 break-all rounded-lg border border-border/60 bg-surface p-3">
-          <p className="font-medium">{view.status.projectPath}</p>
-          <p>{view.status.allowFix ? "允许只读排查和修复" : "仅允许只读排查"}</p>
-          <p className="select-text font-mono text-ui-xs">Socket：{view.status.socket}</p>
-          <GrantToken label="排查令牌：" token={view.token} />
+          <p className="font-medium">{CODING_SOURCES[view.status.source]} · {view.status.model}</p>
+          {view.status.source === "api" && <p>{API_NOTICE}</p>}
+          <p>{permissionLabel(view.status)}，仅可续接同一项目内本次启用后成功的会话。</p>
+          <p className="select-text font-mono text-ui-xs">Socket 路径 {view.status.socket}</p>
+          <GrantToken label="排查令牌 " token={view.token} />
         </div>
       )}
-      {view && !view.enabled && <GrantForm projects={view.options} pending={pending} enable={config => void change(config)} />}
+      {view && !view.enabled && (
+        <WorkLoopModelPicker task="coding" sources={CODING_SOURCES} pending={pending}>
+          {(source, model) => <GrantForm source={source} model={model} pending={pending} enable={config => void change(config)} />}
+        </WorkLoopModelPicker>
+      )}
     </GrantSection>
   );
 }

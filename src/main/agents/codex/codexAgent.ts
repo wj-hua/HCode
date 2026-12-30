@@ -121,7 +121,9 @@ export class CodexAgent implements AgentProvider {
     return this.status;
   }
 
-  async listModels(): Promise<ModelOption[]> {
+  /** 用户手动刷新和授权前核对必须读取 CLI 当前目录，不能依赖上次登录的缓存。 */
+  async listModels(refresh = false): Promise<ModelOption[]> {
+    if (refresh) this.models = null;
     if (this.models) return this.models;
     try {
       const result = await this.client.call<{

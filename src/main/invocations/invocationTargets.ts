@@ -4,16 +4,10 @@ import { inheritedPermissions, channelPermission, type DelegationDefaults } from
 import { DEFAULT_SETTINGS, type ChatSendParams } from '../../shared/types.js';
 import { AGENTS } from '../../shared/agents.js';
 import type { AgentRegistry } from '../agents/registry.js';
-import { AGY_COLLABORATION_VERSION, GEMINI_MODEL_PREFIX } from '../agents/agy/agyResearchSession.js';
+import { agyReadOnlySupported, GEMINI_MODEL_PREFIX } from '../../shared/agyModels.js';
 import { isCodexResearchVersion } from '../sessions/researchRuntime.js';
 
-const AGY_READ_ONLY_VERSIONS: readonly string[] = [AGY_COLLABORATION_VERSION, '1.4.3'];
 const AGY_LIMITATION = 'agy 普通委派通过 ACP 支持交互审批。仅严格只读和强制文件隔离依赖已验证的无头版本，隔离时需审批的操作会被拒绝。';
-
-/** 只读角色的 CLI 协议单独准入；普通执行继续使用 Provider 的原生权限与生命周期。 */
-function agyReadOnlySupported(version: string | undefined, platform: NodeJS.Platform) {
-  return platform === 'darwin' && version !== undefined && AGY_READ_ONLY_VERSIONS.includes(version);
-}
 
 /** 模型列表失败作为目标不可用原因展示，不把失败伪装为没有模型。 */
 export async function listInvocationTargets(agents: AgentRegistry, source: ChatSendParams, background: boolean, targets: readonly InvocationAgent[] = INVOCATION_AGENTS, platform: NodeJS.Platform = process.platform, defaults: DelegationDefaults = DEFAULT_SETTINGS.defaultPermissionModes) {

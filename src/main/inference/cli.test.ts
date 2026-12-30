@@ -1,0 +1,125 @@
+// 使用本机临时可执行替身验证两类 CLI 的进程、协议与撤销，不读取用户配置或连接模型。
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { InferenceHost } from "./host.js";
+import type { InferenceGrant } from "../../shared/inference.js";
+
+const result = { category: "notice", needsReply: true, candidate: false, evidenceIds: ["m1"] };
+const evidence = [{ id: "m1", text: "合成消息不进入进程参数" }];
+const channels = { resolve: vi.fn(() => { throw new Error("不允许回退 API"); }) };
+let root: string;
+let host: InferenceHost;
+let executable: string;
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "hcl-"));
+  executable = join(root, "mock");
+  const getStatus = async () => ({ kind: "codex" as const, found: true, path: executable, version: "test" });
+  const listModels = async () => [{ value: "tiny", label: "轻量" }, { value: "--help", label: "异常项" }];
+  const cli = { getStatus, listModels };
+  host = new InferenceHost(channels, root, {
+    codex: cli, claude: cli,
+    env: () => ({ HOME: root, PATH: "/usr/bin", GWORKLOOP_HCODE_TOKEN: "mock", CLAUDE_CONFIG_DIR: "/mock" }),
+  });
+});
+
+afterEach(() => {
+  host.revoke();
+  expect(channels.resolve).not.toHaveBeenCalled();
+  rmSync(root, { recursive: true, force: true });
+});
+
+function run(auth: InferenceGrant) {
+  const envelope = { version: 1, op: "run", profile: "gworkloop", revision: auth.revision, token: auth.token,
+    request: { version: 1, requestId: randomUUID(), purpose: "classify", schema: "triage-probe.v1", evidence, maxOutputTokens: 256 } };
+  return new Promise<unknown>((resolve, reject) => {
+    const socket = createConnection(auth.socket);
+    let line = "";
+    socket.on("error", reject);
+    socket.on("data", chunk => line += chunk);
+    socket.on("end", () => resolve(JSON.parse(line)));
+    socket.write(JSON.stringify(envelope) + "\n");
+  });
+}
+
+function mock(output: unknown[], flags: string[] = [], end = "") {
+  const lines = output.map(frame => JSON.stringify(frame)).join("\n");
+  const body = [
+    "#!" + process.execPath,
+    'const fs=require("node:fs"); const input=fs.readFileSync(0,"utf8"); const args=process.argv.slice(2);',
+    'if (!input.includes("合成消息") || args.join(" ").includes("合成消息") || process.env.GWORKLOOP_HCODE_TOKEN) process.exit(2);',
+    'if (fs.readdirSync(".").length || !args.includes("tiny")) process.exit(3);',
+    'if (!' + JSON.stringify(flags) + '.every(flag=>args.includes(flag))) process.exit(4);',
+    'console.log(' + JSON.stringify(lines) + ');', end,
+  ];
+  writeFileSync(executable, body.join("\n"), { mode: 0o700 });
+}
+
+const answer = {type:"item.completed",item:{type:"agent_message",text:JSON.stringify(result)}};
+const finished = {type:"turn.completed",usage:{input_tokens:18,cached_input_tokens:10,output_tokens:7}};
+
+it("Codex 临时分类不读取 API，缓存输入不重复累计，修改同名 API 渠道不撤销 CLI", async () => {
+  mock([{type:"thread.started"}, {type:"turn.started"}, answer, finished],
+    ["exec","--ephemeral","--ignore-user-config","--ignore-rules","read-only","--json","features.shell_tool=false","-"]);
+  const auth = await host.enable({source:"codex",selection:"tiny"});
+  host.revoke("tiny");
+  expect(await run(auth)).toMatchObject({ok:true,model:"codex/tiny",usage:{input:18,output:7},result});
+});
+
+it("Claude 单轮不保存会话，校验完成状态，累加缓存输入", async () => {
+  mock([{type:"result",subtype:"success",is_error:false,result:JSON.stringify(result),
+    usage:{input_tokens:4,cache_read_input_tokens:6,cache_creation_input_tokens:8,output_tokens:7}}],
+    ["--print","--no-session-persistence","--strict-mcp-config","--tools","","--max-turns","1"]);
+  const auth = await host.enable({source:"claude",selection:"tiny"});
+  expect(await run(auth)).toMatchObject({ok:true,model:"claude/tiny",usage:{input:18,output:7},result});
+  mock([{type:"result",subtype:"success",is_error:true,result:JSON.stringify(result)}]);
+  expect(await run(auth)).toMatchObject({ok:false});
+});
+
+it("工具事件、缺少终态、证据越界、异常退出都不能返回建议或泄露诊断", async () => {
+  const auth = await host.enable({source:"codex",selection:"tiny"});
+  for (const frames of [
+    [{type:"item.started",item:{type:"command_execution"}},answer,finished],
+    [answer], [{...answer,item:{type:"agent_message",text:JSON.stringify({...result,evidenceIds:["m9"]})}},finished],
+  ]) {
+    mock(frames);
+    expect(await run(auth)).toEqual({ok:false,version:1,code:"invalid_response"});
+  }
+  mock([answer,finished], [], 'console.error("mock-secret");process.exit(1)');
+  expect(await run(auth)).toEqual({ok:false,version:1,code:"unavailable"});
+});
+
+it("未列出的模型、缺少 CLI 和旧配置不能自动切到其他渠道", async () => {
+  await expect(host.enable({source:"codex",selection:"missing"})).rejects.toThrow();
+  const apiOnly = new InferenceHost(channels, root);
+  await expect(apiOnly.enable({source:"claude",selection:"tiny"})).rejects.toThrow();
+  await expect(host.enable({selection:"tiny",limit:1})).rejects.toThrow();
+});
+
+it("目录中的选项不能被解释为 CLI 参数", async () => {
+  await expect(host.enable({ source: "claude", selection: "--help" }).then(grant => grant.selection)).rejects.toThrow();
+});
+
+it("切换执行路径时中止在途 CLI 并回收工作目录，其他来源的变更不影响运行", async () => {
+  const marker = join(root, "started");
+  mock([], [], 'fs.writeFileSync(' + JSON.stringify(marker) + ',process.cwd());setInterval(()=>{},1000)');
+  const auth = await host.enable({ source: "codex", selection: "tiny" });
+  const pending = run(auth);
+  await vi.waitFor(() => expect(existsSync(marker)).toBe(true));
+  const directory = readFileSync(marker, "utf8");
+  host.revokeCli("claude");
+  expect(host.status()?.revision).toBe(auth.revision);
+  host.revokeCli("codex");
+  expect(await pending).toMatchObject({ ok: false, code: "cancelled" });
+  await vi.waitFor(() => expect(existsSync(directory)).toBe(false));
+  expect(host.status()).toBeNull();
+});
+
+it("轻量分析拒绝旧版或伪造的 agy 配置，既不启动原生会话也不回退到 API", async () => {
+  await expect(host.enable({ source: "agy", selection: "gemini-test" })).rejects.toThrow("请选择轻量分析来源与模型");
+  expect(host.status()).toBeNull();
+});

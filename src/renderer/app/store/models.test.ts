@@ -104,6 +104,7 @@ describe("模型列表读取与重试", () => {
     expect(invoke).toHaveBeenCalledTimes(1);
     invoke.mockResolvedValueOnce([{ value: "new", label: "新模型" }]);
     await useAppStore.getState().loadModels("codex", true);
+    expect(invoke).toHaveBeenLastCalledWith("agent:models", "codex", true);
     expect(useAppStore.getState().models.codex?.[0]?.value).toBe("new");
   });
   it("CLI 路径改变时丢弃旧请求结果并读取新路径的模型", async () => {

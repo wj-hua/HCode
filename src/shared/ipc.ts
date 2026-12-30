@@ -124,7 +124,7 @@ export interface InvokeMap {
   "channels:save": [[draft: import("./apiChannels.js").ChannelDraft], import("./apiChannels.js").ApiChannel[]];
   "channels:discover": [[draft: import("./apiChannels.js").ChannelDraft], string[]];
   "agent:status": [[], AgentStatus[]];
-  "agent:models": [[agent: AgentKind], ModelOption[]];
+  "agent:models": [[agent: AgentKind, refresh?: boolean], ModelOption[]];
   "agent:commands": [[agent: AgentKind, projectPath: string, sessionKey?: string, sessionId?: string], SlashCommandOption[]];
   "extensions:list": [[agent: ExtensionAgent, projectPath: string], ExtensionsSnapshot];
   "extensions:setMcpEnabled": [[agent: ExtensionAgent, projectPath: string, name: string, enabled: boolean], void];

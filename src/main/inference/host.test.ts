@@ -15,7 +15,7 @@ const channel = {
 };
 const store = { resolve: (selection: string) => resolveChannel([channel], selection) };
 const host = new InferenceHost(store, process.cwd());
-const grant = (limit = 2) => host.enable({ selection: "local/org/test", limit });
+const grant = () => host.enable({ source: "api", selection: "local/org/test" });
 type Grant = Awaited<ReturnType<typeof grant>>;
 const probe = () => ({
   version: 1, requestId: randomUUID(), purpose: "classify", schema: "triage-probe.v1",
@@ -82,16 +82,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("默认关闭，授权仅展示指定模型，CLI 绑定版本、拒绝伪造并按请求计费", async () => {
+it("默认关闭，授权仅展示指定模型，CLI 绑定版本、拒绝伪造并防重复", async () => {
   expect(host.status()).toBeNull();
   const service = vi.fn(async (_url: string, _init: RequestInit) => stream());
   vi.stubGlobal("fetch", service);
-  const auth = await grant(1);
+  const auth = await grant();
   expect(statSync(dirname(auth.socket)).mode & 0o777).toBe(0o700);
   expect(statSync(auth.socket).mode & 0o777).toBe(0o600);
   expect(auth.token.length).toBeGreaterThanOrEqual(43);
   expect(auth.token === channel.apiKey).toBe(false);
-  const status = { ok: true, version: 1, profile: "gworkloop", revision: auth.revision, model: "org/test", purpose: "classify", remaining: 1 };
+  const status = { ok: true, version: 1, profile: "gworkloop", revision: auth.revision, model: "org/test", purpose: "classify", remaining: null };
   expect(await cli(auth, "status")).toEqual(status);
   expect(await cli(auth, "models")).toEqual(status);
   expect(await cli({ ...auth, token: randomUUID() }, "status")).toEqual(failure("unauthorized"));
@@ -102,7 +102,7 @@ it("默认关闭，授权仅展示指定模型，CLI 绑定版本、拒绝伪造
     result, usage: { input: 8, output: 9 }, elapsedMs: expect.any(Number),
   });
   expect(await cli(auth, "run", request)).toEqual(failure("duplicate"));
-  expect(await cli(auth, "run", probe())).toEqual(failure("budget"));
+
   expect(service).toHaveBeenCalledTimes(1);
   const body = JSON.parse(String(service.mock.calls[0]![1].body));
   expect(body.tools).toBeUndefined();
@@ -114,7 +114,20 @@ it("默认关闭，授权仅展示指定模型，CLI 绑定版本、拒绝伪造
   expect(await cli(auth, "status")).toEqual(failure("unavailable"));
 });
 
-it("严格检查帧、协议、证据和版本，不扣除无效请求", async () => {
+it("超过旧上限仍可调用，重放首个请求依然被拒绝", async () => {
+  const service = vi.fn(async () => stream());
+  vi.stubGlobal("fetch", service);
+  const auth = await grant();
+  const first = run(auth);
+  for (let index = 0; index < 101; index++) {
+    expect(await send(auth, index ? run(auth) : first).reply).toMatchObject({ok:true});
+  }
+  expect(await send(auth, first).reply).toEqual(failure("duplicate"));
+  expect(service).toHaveBeenCalledTimes(101);
+  expect(host.status()).not.toHaveProperty("remaining");
+});
+
+it("严格检查帧、协议、证据和版本，无效请求不会调用模型", async () => {
   const auth = await grant();
   const request = probe();
   for (const invalid of [
@@ -128,11 +141,11 @@ it("严格检查帧、协议、证据和版本，不扣除无效请求", async (
     Buffer.from(JSON.stringify(run(auth)) + "\n{}\n"),
   ]) expect(await send(auth, invalid).reply).toEqual(failure("invalid_request"));
   expect(await send(auth, { ...run(auth), revision: "old" }).reply).toEqual(failure("unauthorized"));
-  expect(host.status()?.remaining).toBe(2);
+  expect(host.status()?.revision).toBe(auth.revision);
 });
 
 it("流中断、额外字段、证据乱序或越界均不交付正文", async () => {
-  const auth = await grant(8);
+  const auth = await grant();
   vi.stubGlobal("fetch", async () => stream(result, false));
   expect(await send(auth, run(auth)).reply).toEqual(failure("invalid_response"));
   for (const invalid of [{ ...result, extra: channel.apiKey }, ...[[], ["m3"], ["m2", "m1"], ["m1", "m1"]].map(evidenceIds => ({ ...result, evidenceIds }))]) {
@@ -141,7 +154,7 @@ it("流中断、额外字段、证据乱序或越界均不交付正文", async (
   }
   vi.stubGlobal("fetch", async () => new Response(channel.apiKey, { status: 401 }));
   expect(await send(auth, run(auth)).reply).toEqual(failure("unavailable"));
-  expect(host.status()?.remaining).toBe(1);
+  expect(host.status()?.revision).toBe(auth.revision);
 });
 
 it("并发受限，切换时取消在途请求并作废旧令牌，客户端断开中止上游", async () => {
@@ -157,7 +170,7 @@ it("并发受限，切换时取消在途请求并作废旧令牌，客户端断�
   await vi.waitFor(() => expect(signal).toBeDefined());
   expect(await send(auth, first).reply).toEqual(failure("duplicate"));
   expect(await send(auth, run(auth)).reply).toEqual(failure("busy"));
-  const next = await host.enable({ selection: "local/second", limit: 1 });
+  const next = await host.enable({ source: "api", selection: "local/second" });
   expect(signal?.aborted).toBe(true);
   finish(stream());
   expect(await pending.reply).toEqual(failure("cancelled"));
@@ -171,9 +184,9 @@ it("并发受限，切换时取消在途请求并作废旧令牌，客户端断�
 });
 
 it("启用参数、并发撤销与渠道切换都不遗留授权", async () => {
-  await expect(grant(0)).rejects.toThrow();
-  await expect(grant(101)).rejects.toThrow();
-  await expect(host.enable({ selection: "local/not-found", limit: 1 })).rejects.toThrow();
+  await expect(host.enable({ source:"api", selection:"local/org/test", limit: 1 })).rejects.toThrow();
+  await expect(host.enable({ source:"other", selection:"local/org/test" })).rejects.toThrow();
+  await expect(host.enable({ source:"api", selection: "local/not-found" })).rejects.toThrow();
   const pending = grant();
   host.revoke();
   await expect(pending).rejects.toThrow();
@@ -202,7 +215,7 @@ it("绝对超时后中止模型，不交付已生成的内容", async () => {
     vi.advanceTimersByTime(60_000);
     expect(await pending.reply).toEqual(failure("timeout"));
     expect(signal.aborted).toBe(true);
-    expect(host.status()?.remaining).toBe(1);
+    expect(host.status()?.revision).toBe(auth.revision);
   } finally {
     vi.useRealTimers();
   }
@@ -211,7 +224,7 @@ it("绝对超时后中止模型，不交付已生成的内容", async () => {
 it("CLI 不信任服务端附加字段、过期结果或未引用本次证据的结果", async () => {
   const auth = await grant();
   const request = probe();
-  const status = { ok: true, version: 1, profile: "gworkloop", revision: auth.revision, model: "org/test", purpose: "classify", remaining: 1 };
+  const status = { ok: true, version: 1, profile: "gworkloop", revision: auth.revision, model: "org/test", purpose: "classify", remaining: null };
   const success = { ok: true, version: 1, requestId: request.requestId, revision: auth.revision, model: "org/test", result, usage: null, elapsedMs: 1 };
   let response: object = { ...status, private: channel.apiKey };
   const fake = await listenPrivate(process.cwd(), async input => {
@@ -260,7 +273,7 @@ it("CLI 不能把任意操作映射为推理，异常帧和中断不能泄露响
   expect(await cli(auth, "run", { ...probe(), version: 2 })).toEqual(failure("invalid_request"));
   vi.stubGlobal("fetch", async () => stream(result, false));
   expect(await cli(auth, "run", probe())).toEqual(failure("invalid_response"));
-  expect(host.status()?.remaining).toBe(1);
+  expect(host.status()?.revision).toBe(auth.revision);
 });
 
 it("CLI 拒绝把本次凭据交给其他用户可访问的 socket", async () => {

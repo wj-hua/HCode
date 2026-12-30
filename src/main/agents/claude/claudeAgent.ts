@@ -1,4 +1,5 @@
 // Claude Code 接入：历史 + 实时会话 + 审批的统一入口。
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -58,7 +59,8 @@ export class ClaudeAgent implements AgentProvider {
   }
 
   /** 从 SDK 拉取当前账号可用的完整模型列表（含具体版本）；失败时退回内置别名。 */
-  async listModels(): Promise<ModelOption[]> {
+  async listModels(refresh = false): Promise<ModelOption[]> {
+    if (refresh) this.models = null;
     if (this.models) return this.models;
     const status = await this.getStatus();
     if (!status.found || !status.path) return AGENTS.claude.models;
@@ -285,7 +287,13 @@ export class ClaudeAgent implements AgentProvider {
     await session.configureHosted(params.research ? undefined : params.hosted);
     await session.configureContinuation(params.research ? undefined : params.ordinaryContinuation);
     await session.configureMemory(params.research ? undefined : params.memorySnapshot);
-    session.send(params.text, params.images, params.files, params.executionTurnId);
+    // SDK 支持预选 UUID，先让宿主确认身份。回调失败时不能启动新 query 或向现有进程交付正文。
+    let confirmedId: string | undefined;
+    if (params.onNativeSession) {
+      confirmedId = session.sessionId ?? randomUUID();
+      await params.onNativeSession(confirmedId);
+    }
+    session.send(params.text, params.images, params.files, params.executionTurnId, confirmedId);
     return { sessionKey: session.key };
   }
 

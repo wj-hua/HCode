@@ -1,0 +1,137 @@
+// 轻量分析使用本机已登录的 CLI 执行一次分类。无项目、无历史续接，不走普通聊天或协作入口。
+import { spawn } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { z } from "zod";
+import type { AgentProvider } from "../agents/types.js";
+import type { InferenceSource } from "../../shared/inference.js";
+import { ApiStreamError } from "../agents/api/client.js";
+import { usageSchema } from "./protocol.js";
+
+type Cli = Exclude<InferenceSource, "api">;
+type Provider = Pick<AgentProvider, "getStatus" | "listModels">;
+export type CliRuntime = Record<Cli, Provider> & {
+  env(): Record<string, string>;
+};
+export interface CliRoute { source: Cli; model: string; path: string; env: Record<string, string> }
+interface Launch {
+  args: string[];
+  cwd: string;
+  input: string;
+}
+const MAX_FRAME_BYTES = 128 * 1024;
+const count = z.int().nonnegative();
+const usage = z.object({
+  input_tokens: count, output_tokens: count, cache_read_input_tokens: count.optional(), cache_creation_input_tokens: count.optional(),
+});
+const invalid = () => new ApiStreamError("CLI 分类回执无效");
+
+/** 只有桌面已安装且在目录可选的模型才能启用。仅传递 CLI 登录、网络与运行环境，不传宿主令牌和 API 密钥。 */
+export async function cliRoute(runtime: CliRuntime, source: Cli, model: string): Promise<CliRoute> {
+  const provider = runtime[source];
+  const status = await provider.getStatus(true);
+  if (!status.found || status.error || !status.path || !isAbsolute(status.path)) throw new Error("CLI 不可用");
+  const models = await provider.listModels(true);
+  if (!models.some(option => option.value === model)) throw new Error("CLI 模型不可用");
+  const keys = ["HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SHELL", "HTTPS_PROXY", "HTTP_PROXY",
+    "NO_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"];
+  if (source === "codex") keys.push("CODEX_HOME");
+  if (source === "claude") keys.push("CLAUDE_CONFIG_DIR");
+  const env = Object.fromEntries(Object.entries(runtime.env()).filter(([key]) => keys.includes(key)));
+  return { source, model, path: status.path, env };
+}
+
+/** 禁止传入用户工作目录、历史线程和任意参数。CLI 不支持隔离参数时直接失败，不降级重试。 */
+function argumentsFor(route: CliRoute): string[] {
+  if (route.source === "claude") {
+    return ["--print", "--model", route.model, "--output-format", "json", "--no-session-persistence", "--max-turns", "1",
+      "--tools", "", "--disallowedTools", "mcp__*", "--strict-mcp-config", "--disable-slash-commands",
+      "--setting-sources", "", "--settings", '{"disableAllHooks":true}', "--system-prompt", "按输入中的固定分类规范返回 JSON。"];
+  }
+  const settings = [
+    "features.shell_tool=false", "features.view_image=false", "features.multi_agent=false", "features.multi_agent_v2=false",
+    "features.hooks=false", "features.apps=false", "features.browser_use=false", "features.computer_use=false",
+    "features.image_generation=false", 'web_search="disabled"', "project_doc_max_bytes=0", "notify=[]",
+  ];
+  return ["exec", "--model", route.model, "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
+    "--sandbox", "read-only", "--json", ...settings.flatMap(entry => ["-c", entry]), "-"];
+}
+
+/** 仅通过 stdin 传证据。整组结束后才交付 stdout，撤销时同时停止 CLI 包装器和其子进程。 */
+function execute(route: CliRoute, launch: Launch, signal: AbortSignal): Promise<string> {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const child = spawn(route.path, launch.args, {
+      cwd: launch.cwd, env: route.env, detached: true, stdio: ["pipe", "pipe", "ignore"],
+    });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let failed = false;
+    function cancel() {
+      if (failed) return;
+      failed = true;
+      if (!child.pid) return;
+      try { process.kill(-child.pid, "SIGKILL"); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") console.warn("未能中断轻量分析进程组");
+      }
+    }
+    signal.addEventListener("abort", cancel, { once: true });
+    child.once("error", cancel);
+    child.stdin.once("error", cancel);
+    child.stdout.once("error", cancel);
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (failed) return;
+      size += chunk.length;
+      if (size > MAX_FRAME_BYTES) return cancel();
+      chunks.push(chunk);
+    });
+    child.once("close", code => {
+      signal.removeEventListener("abort", cancel);
+      if (failed || code !== 0 || signal.aborted) return reject(new Error("CLI 未正常完成"));
+      try { resolve(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))); }
+      catch { reject(invalid()); }
+    });
+    child.stdin.end(launch.input);
+  });
+}
+
+/** Claude 单个结果帧不含工具回放。Codex 只允许运行状态、思考和一次最终文本，不接受命令或额外工具事件。 */
+function readReply(source: Cli, output: string) {
+  const rows = output.trim().split("\n").map(line => JSON.parse(line));
+  const last = rows.at(-1);
+  let text: unknown;
+  if (source === "claude") {
+    if (rows.length !== 1 || last?.type !== "result" || last.subtype !== "success" || last.is_error !== false) throw invalid();
+    text = last.result;
+  } else {
+    if (last?.type !== "turn.completed") throw invalid();
+    for (const event of rows.slice(0, -1)) {
+      if (event?.type === "turn.started" || event?.type === "thread.started") continue;
+      if (event?.type !== "item.completed" && event?.type !== "item.started") throw invalid();
+      if (event.item?.type === "reasoning") continue;
+      if (event.item?.type !== "agent_message" || text !== undefined) throw invalid();
+      if (event.type === "item.completed") text = event.item.text;
+    }
+  }
+  if (typeof text !== "string") throw invalid();
+  const tokens = usage.safeParse(last.usage);
+  if (!tokens.success) return { text, usage: null };
+  // Codex 的输入已包含缓存命中，Claude 将缓存读取和写入单独返回。
+  const counts = tokens.data;
+  const cache = source === "claude" ? (counts.cache_read_input_tokens ?? 0) + (counts.cache_creation_input_tokens ?? 0) : 0;
+  const checked = usageSchema.safeParse({ input: counts.input_tokens + cache, output: counts.output_tokens });
+  return { text, usage: checked.success ? checked.data : null };
+}
+
+/** 每次分类独占空目录，退出、异常和撤权均回收目录。 */
+export async function classifyCli(route: CliRoute, input: string, signal: AbortSignal) {
+  const directory = await mkdtemp(join(tmpdir(), "hcode-classify-"));
+  try {
+    const launch = { cwd: directory, args: argumentsFor(route), input };
+    return readReply(route.source, await execute(route, launch, signal));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
