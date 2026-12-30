@@ -59,9 +59,18 @@ async function exchange(path, body, schema, signal, errors = failureSchema) {
   }
 }
 
+/** 只在无正文状态查询被旧宿主明确拒绝时改查基础状态。推理请求绝不重试或剥离已确认的前文。 */
+async function inferenceStatus(path, base, op, signal) {
+  if (base.scope === "inference" && process.env.HCODE_INFERENCE_CONTEXT === "1") {
+    const reply = await exchange(path, { ...base, op, contextVersion: 1 }, statusSchema, signal);
+    if (reply.ok || reply.code !== "invalid_request") return reply;
+  }
+  return exchange(path, { ...base, op }, statusSchema, signal);
+}
+
 /** 分类推理先核对当前授权版本，再提交本次探测。 */
 async function inference(path, base, op, profile, signal) {
-  if (op !== "run") return exchange(path, { ...base, op }, statusSchema, signal);
+  if (op !== "run") return inferenceStatus(path, base, op, signal);
   let request;
   let expected;
   try {
@@ -72,10 +81,15 @@ async function inference(path, base, op, profile, signal) {
   } catch {
     return failure("invalid_request");
   }
-  const status = await exchange(path, { ...base, op: "status" }, statusSchema, signal);
+  const status = await inferenceStatus(path, base, "status", signal);
   if (!status.ok) return status;
   if (expected && expected !== status.revision) return failure("unauthorized");
-  return exchange(path, { ...base, op, profile, revision: status.revision, request }, successSchema(request, status), signal);
+  if (request.context && status.contextVersion !== 1) return failure("invalid_request");
+  // 新命令遇到不支持协商的旧宿主时，保持旧的严格 v1 帧。
+  const detailed = base.scope === "inference" && process.env.HCODE_INFERENCE_USAGE === "cache" &&
+    (process.env.HCODE_INFERENCE_CONTEXT !== "1" || status.contextVersion === 1);
+  const body = { ...base, op, profile, revision: status.revision, request, ...(detailed && { usageDetails: true }) };
+  return exchange(path, body, successSchema(request, status, detailed), signal);
 }
 
 /** 每次排查命令只发一帧。任务可能已受理，不能代替调用方重新获取版本或重发。 */
