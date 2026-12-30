@@ -117,6 +117,9 @@ export interface InvokeMap {
   "inference:status": [[], import("./inference.js").InferenceStatus | null];
   "inference:enable": [[config: import("./inference.js").InferenceConfig], import("./inference.js").InferenceGrant];
   "inference:revoke": [[], void];
+  "investigation:status": [[], import("./investigations.js").InvestigationStatus | null];
+  "investigation:enable": [[config: import("./investigations.js").InvestigationConfig], import("./investigations.js").InvestigationGrant];
+  "investigation:revoke": [[], void];
   "channels:list": [[], import("./apiChannels.js").ApiChannel[]];
   "channels:save": [[draft: import("./apiChannels.js").ChannelDraft], import("./apiChannels.js").ApiChannel[]];
   "channels:discover": [[draft: import("./apiChannels.js").ChannelDraft], string[]];
@@ -290,6 +293,7 @@ export const INVOKE_CHANNELS: readonly InvokeChannel[] = [
   "collaboration:expertProfiles",
   "collaboration:presentation", "collaboration:adoptionPreview", "collaboration:applyCandidate", "collaboration:recoverAdoption", "collaboration:codeAdmission", "collaboration:candidatePreview", "collaboration:candidateAction", "collaboration:capabilities", "collaboration:start", "collaboration:startExperts", "collaboration:resumeExperts", "collaboration:get", "collaboration:list", "collaboration:cancel", "collaboration:artifact", "collaboration:pause", "collaboration:resume", "collaboration:reply", "collaboration:supplement", "collaboration:takeover", "collaboration:cancelDelivery", "collaboration:recoveryIssues", "collaboration:repair",
   "inference:status", "inference:enable", "inference:revoke",
+  "investigation:status", "investigation:enable", "investigation:revoke",
   "harness:pluginPath", "harness:observe", "channels:list", "channels:save", "channels:discover",
   "agent:status",
   "agent:models",

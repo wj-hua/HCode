@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { InferenceHost } from "./inference/host.js";
 import { registerInferenceIpc } from "./inference/ipc.js";
+import { InvestigationRunner } from "./investigations/codexRunner.js";
+import { InvestigationHost } from "./investigations/host.js";
+import { registerInvestigationIpc } from "./investigations/ipc.js";
 import { ChannelStore } from "./agents/api/channels.js";
 import { ApiHistory } from "./agents/api/history.js";
 import { ApiAgent } from "./agents/api/apiAgent.js";
@@ -163,6 +166,7 @@ async function bootstrap() {
   handle("terminal:close", id => terminals.close(id));
   let quota: QuotaService | null = null;
   let execution: SessionExecutionService | null = null;
+  let investigationRunner: InvestigationRunner | null = null;
 
   // 有会话在运行且开关打开时阻止系统休眠
   const runningSessions = new Set<string>();
@@ -227,6 +231,7 @@ async function bootstrap() {
     commands: (sessionKey, commands) => send("chat:commands", { sessionKey, commands }),
     promptSuggestion: event => send('chat:promptSuggestion', event),
     permission: (event) => {
+      if (investigationRunner?.handlePermission(event)) return;
       const delegation = invocations.permissionDelegation(event.sessionKey);
       send("permission:requested", delegation ? { ...event, delegation } : event);
       if (mainWindow && !mainWindow.isFocused()) app.dock?.bounce("informational");
@@ -362,6 +367,7 @@ async function bootstrap() {
       pinned: prefs.pinned.filter((p) => p !== path),
       manual: prefs.manual.filter((p) => p !== path),
     }));
+    investigations.revoke(path);
   });
 
   handle("sessions:list", async (projectPath) =>
@@ -443,6 +449,19 @@ async function bootstrap() {
     },
   });
   handle("chat:send", (params) => execution!.send(params));
+  // GWorkLoop 排查只经专用授权进入原生 Codex 回合，不复用远程操控通道，也不提供委派和记忆工具。
+  investigationRunner = new InvestigationRunner({
+    execution, agents,
+    projects: () => store.projects.manual.filter(path => path !== conversationWorkspace.path),
+    windowReady: () => mainWindow !== null && !mainWindow.isDestroyed(),
+    defaultModel: () => getDefaultModel(store.settings, "codex"),
+    openSession: request => {
+      externalSessionRequests.push(request);
+      sendToWindow("sessions:externalRequestsAvailable", undefined);
+    },
+  });
+  const investigations = new InvestigationHost(investigationRunner);
+  registerInvestigationIpc(ipcMain, () => mainWindow, investigations, desktopEntry);
   // 插话只进入用户自己的普通回合；协作占用的会话由协作流程驱动，退回队列等其结束
   handle("chat:steer", async (params) => {
     if (execution!.isReserved(params.sessionKey)) return { delivered: false, reason: "该会话正在协作" };
@@ -802,6 +821,7 @@ async function bootstrap() {
   });
   app.on("before-quit", () => {
     inference.revoke();
+    investigations.revoke();
     terminals.dispose();
     invocations.dispose(); execution?.dispose();
     drafts.dispose(); expertDrafts.dispose(); codeDrafts.dispose();
