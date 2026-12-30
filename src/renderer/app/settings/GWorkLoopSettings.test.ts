@@ -28,6 +28,8 @@ it("HCode CLI 设置面向本机调用方，不把某一个客户端当作请求
   const settings = renderToStaticMarkup(createElement(GWorkLoopSettings));
   expect(settings).toContain("HCode CLI");
   expect(settings).toContain("能力配置");
+  expect(settings).toContain("重启后自动恢复");
+  expect(settings).toContain("修复权限仅本次有效");
   expect(settings).toContain("调用指南");
   for (const command of ["status", "inference run", "investigation status", "investigation send", "investigation get"]) {
     expect(settings).toContain(`hcode ${command} --json`);

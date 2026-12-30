@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { WORKLOOP_CLI_SOURCES, type WorkLoopCli } from "../shared/inference.js";
 import { desktopGuard } from "./util/desktopGuard.js";
+import { cliStartup } from "./workLoop/startup.js";
 import { startLocalCli } from "./workLoop/local.js";
 import { approveRepair } from "./workLoop/approval.js";
 import { InferenceHost } from "./inference/host.js";
@@ -262,15 +263,13 @@ async function bootstrap() {
   const channels = new ChannelStore(join(app.getPath("userData"), "api-channels.enc"), safeStorage);
   const inference = new InferenceHost(channels, undefined, { codex, claude, env: buildAgentEnv });
   const desktopEntry = process.env.HCODE_DEV_SERVER_URL || new URL("../renderer/index.html", import.meta.url).href;
-  registerInferenceIpc(ipcMain, () => mainWindow, inference, desktopEntry);
   const api = new ApiAgent(events, channels, new ApiHistory(join(app.getPath("userData"), "api-sessions")));
   const dsh = new HarnessAgent(events);
   // 凭据管理仅供本机窗口使用，不列入远程通道白名单。
   handle("channels:list", () => channels.list());
   handle("channels:save", draft => {
     const saved = channels.save(draft);
-    inference.revoke(draft.id);
-    investigations.revokeChannel(draft.id);
+    startup.invalidateChannel(draft.id);
     return saved;
   });
   handle("channels:discover", draft => discover(channels.prepare(draft, true)));
@@ -466,15 +465,17 @@ async function bootstrap() {
   });
   const investigations = new InvestigationHost(investigationRunner, undefined,
     (path, text, signal) => approveRepair(mainWindow, path, text, signal));
+  const startup = cliStartup(app.getPath("userData"), inference, investigations);
+  registerInferenceIpc(ipcMain, () => mainWindow, startup.light, desktopEntry);
   const localCli = process.platform === "win32" ? undefined :
-    await startLocalCli(app.getPath("home"), app.getVersion(), inference, investigations, !app.isPackaged)
+    await startLocalCli(app.getPath("home"), app.getVersion(), inference, investigations, !app.isPackaged, startup)
       .catch(error => console.warn("本机 CLI 自动发现不可用", (error as NodeJS.ErrnoException).code ?? "目录不可用"));
   const requireLocalDesktop = desktopGuard(() => mainWindow, desktopEntry, "仅主窗口可查询本机 CLI 状态");
   ipcMain.handle("workloop:available", event => {
     requireLocalDesktop(event);
     return localCli?.available() ?? false;
   });
-  registerInvestigationIpc(ipcMain, () => mainWindow, investigations, desktopEntry);
+  registerInvestigationIpc(ipcMain, () => mainWindow, startup.heavy, desktopEntry);
   // 插话只进入用户自己的普通回合；协作占用的会话由协作流程驱动，退回队列等其结束
   handle("chat:steer", async (params) => {
     if (execution!.isReserved(params.sessionKey)) return { delivered: false, reason: "该会话正在协作" };
@@ -794,8 +795,7 @@ async function bootstrap() {
     // “保存并检测”也会提交原路径，只有实际切换可执行文件时才中止关联任务。
     for (const source of Object.keys(WORKLOOP_CLI_SOURCES) as WorkLoopCli[]) {
       if (settings.agentPaths[source] === previousPaths[source]) continue;
-      if (source !== "agy") inference.revokeCli(source);
-      investigations.revokeCli(source);
+      startup.invalidateCli(source);
     }
     syncSleepBlocker();
     if (patch.remoteControl) void remote?.apply();
@@ -826,6 +826,8 @@ async function bootstrap() {
     return window;
   };
   mainWindow = openMainWindow();
+  if (localCli?.available()) void startup.restore();
+  else startup.skipRestore();
   showMainWindow = () => {
     if (!mainWindow || mainWindow.isDestroyed()) mainWindow = openMainWindow();
     if (mainWindow.isMinimized()) mainWindow.restore();
@@ -841,8 +843,7 @@ async function bootstrap() {
   });
   app.on("before-quit", () => {
     localCli?.close();
-    inference.revoke();
-    investigations.revoke();
+    startup.shutdown();
     terminals.dispose();
     invocations.dispose(); execution?.dispose();
     drafts.dispose(); expertDrafts.dispose(); codeDrafts.dispose();
