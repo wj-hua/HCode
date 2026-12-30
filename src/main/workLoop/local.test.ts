@@ -152,3 +152,42 @@ it("仅显式协商后返回前文能力，给模型的背景不带原文、标�
   expect(input).toContain("仅作背景");
   expect(JSON.parse(input.trim().split("\n").at(-1)!)).toEqual({context,evidence});
 },15000);
+
+it("合批须单独协商并绑定授权，单次调用只接受顺序完整且不串项的引用", async () => {
+  const {home,analysis,cli} = await setup();
+  const {revision} = await analysis.enable({source:"codex",selection:"demo"});
+  const env = {HCODE_INFERENCE_CONTEXT:"1", HCODE_INFERENCE_BATCH:"1"};
+  const query = ["inference","status"];
+  expect(await cli(query,undefined,{HCODE_INFERENCE_CONTEXT:"1"})).not.toHaveProperty("batchVersion");
+  expect(await cli(query,undefined,env)).toMatchObject({batchVersion:1,contextVersion:1});
+  const last = {category:"bug",candidate:true,needsReply:true};
+  const items = [
+    {id:"i1",evidence:[{id:"m1",text:"点击后闪退"}]},
+    {id:"i2",evidence:[{id:"m2",text:"仍未恢复"}],context:{analyzedCount:1,important:false,issue:true,last}},
+  ] as const;
+  const send = (entries:readonly object[],options=env) => cli(["inference","run"],{revision,request:{
+    version:1,requestId:randomUUID(),purpose:"classify",schema:"triage-batch.v1",items:entries,maxOutputTokens:256}},options);
+  const marker = join(home,"calls");
+  const result = [{id:"i1",...last,evidenceIds:["m1"]},{id:"i2",...last,evidenceIds:["m2"]}];
+  function answer(value:object) {
+    const frames = [
+      {type:"item.completed",item:{type:"agent_message",text:JSON.stringify(value)}},
+      {type:"turn.completed",usage:{input_tokens:80,output_tokens:26}},
+    ].map(row=>JSON.stringify(row)).join("\n");
+    writeFileSync(join(home,"model"), [
+      "#!"+process.execPath,'const fs=require("node:fs");',
+      'const input=fs.readFileSync(0,"utf8").trim().split("\\n").at(-1);',
+      'fs.appendFileSync('+JSON.stringify(marker)+',input+"\\n");console.log('+JSON.stringify(frames)+');',
+    ].join("\n"),{mode:0o700});
+  }
+  answer(result);
+  expect(await send(items,{...env,HCODE_INFERENCE_BATCH:"0"})).toMatchObject({code:"invalid_request"});
+  expect(await send([items[0],{...items[1],evidence:items[0].evidence}])).toMatchObject({code:"invalid_request"});
+  expect(await send(items)).toMatchObject({ok:true,result,usage:{input:80,output:26}});
+  expect(JSON.parse(readFileSync(marker,"utf8").trim())).toEqual({items});
+  for (const invalid of [result.slice(1),result.toReversed(),[result[0],{...result[1],evidenceIds:["m1"]}]]) {
+    answer(invalid);
+    expect(await send(items)).toMatchObject({code:"invalid_response"});
+  }
+  expect(readFileSync(marker,"utf8").trim().split("\n")).toHaveLength(4);
+},15000);

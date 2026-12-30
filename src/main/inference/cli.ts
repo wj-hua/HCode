@@ -58,7 +58,13 @@ function argumentsFor(route: CliRoute, instructionsPath: string): string[] {
   const settings = [
     "skills.include_instructions=false", "skills.max_context_tokens=1", "skills.bundled.enabled=false",
     "plugins._default.enabled=false", "features.plugins=false", "model_instructions_file=" + JSON.stringify(instructionsPath),
-    "features.shell_tool=false", "features.view_image=false", "features.multi_agent=false", "features.multi_agent_v2=false",
+    "features.shell_tool=false", "features.view_image=false",
+    // Codex 0.179.0 仅关闭 features 下的开关仍会附带自定义 Agent 目录。单次分类不需要协作工具。
+    "agents.enabled=false", "features.multi_agent=false", "features.multi_agent_v2=false",
+    // 分类只依赖输入证据，不需要临时路径、交互提问或等待。保留沙箱和权限说明。
+    "include_environment_context=false", "tools.experimental_request_user_input.enabled=false", "features.sleep_tool=false",
+    // 仅排除嵌套工具。CLI 仍可能提供顶层工具，回执必须继续拒绝工具事件。
+    'features.code_mode.excluded_tool_namespaces=["functions","clock"]',
     "features.hooks=false", "features.apps=false", "features.browser_use=false", "features.computer_use=false",
     "features.image_generation=false", 'web_search="disabled"', "project_doc_max_bytes=0", "notify=[]",
   ];
