@@ -96,6 +96,12 @@ const externalSessionRequests: ExternalSessionRequest[] = [];
 /** 普通回合可接入 HCode 委派/记忆工具的 CLI；agy 经会话级 loopback MCP 接入。 */
 const HOSTED_TOOL_AGENTS: ReadonlySet<AgentKind> = new Set(['claude', 'codex', 'agy']);
 let showMainWindow: (() => void) | undefined;
+/** 深链和本机任务跳转共用渲染器入口，不经聊天发送通道。 */
+function focusExternalSession(request: ExternalSessionRequest) {
+  externalSessionRequests.push(request);
+  showMainWindow?.();
+  send("sessions:externalRequestsAvailable", undefined);
+}
 app.on("open-url", (event, rawURL) => {
   event.preventDefault();
   const target = parseExternalLink(rawURL);
@@ -106,9 +112,7 @@ app.on("open-url", (event, rawURL) => {
     send("projects:externalPathsAvailable", undefined);
     return;
   }
-  externalSessionRequests.push(target.request);
-  showMainWindow?.();
-  send("sessions:externalRequestsAvailable", undefined);
+  focusExternalSession(target.request);
 });
 let shellEnv: Record<string, string> = {};
 let remote: RemoteControlService | null = null;
@@ -468,7 +472,10 @@ async function bootstrap() {
   const startup = cliStartup(app.getPath("userData"), inference, investigations);
   registerInferenceIpc(ipcMain, () => mainWindow, startup.light, desktopEntry);
   const localCli = process.platform === "win32" ? undefined :
-    await startLocalCli(app.getPath("home"), app.getVersion(), inference, investigations, !app.isPackaged, startup)
+    await startLocalCli(app.getPath("home"), app.getVersion(), inference, investigations, !app.isPackaged, startup, {
+      catalog: () => store.projects.manual.filter(path => path !== conversationWorkspace.path),
+      focus: focusExternalSession,
+    })
       .catch(error => console.warn("本机 CLI 自动发现不可用", (error as NodeJS.ErrnoException).code ?? "目录不可用"));
   const requireLocalDesktop = desktopGuard(() => mainWindow, desktopEntry, "仅主窗口可查询本机 CLI 状态");
   ipcMain.handle("workloop:available", event => {

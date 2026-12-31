@@ -2,22 +2,39 @@
 import type { cliStartup } from "./startup.js";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { z } from "zod";
 import { listenPrivate } from "../inference/socket.js";
-import { failure } from "../inference/protocol.js";
+import type { ExternalSessionRequest } from "../../shared/externalLinks.js";
+import { projectsSchema, failure as taskFailure } from "../investigations/contract.js";
+import { FRAME_BYTES, failure } from "../inference/protocol.js";
 import type { InferenceHost } from "../inference/host.js";
 import type { InvestigationHost } from "../investigations/host.js";
 
+interface DesktopLinks {
+  catalog(): readonly string[];
+  focus(request: ExternalSessionRequest): void;
+}
+
+/** 不走会话索引，不扫描文件。超过单帧时明确拒绝，避免把部分目录当成完整清单。 */
+function projectList(paths: readonly string[]) {
+  const projects = Array.from(new Set(paths), directory => ({name: basename(directory) || directory, directory}));
+  const reply = projectsSchema.safeParse({ok:true, version:1, projects});
+  if (!reply.success || Buffer.byteLength(JSON.stringify(reply.data)) + 1 > FRAME_BYTES) return failure("unavailable");
+  return reply.data;
+}
+
 const frame = z.union([
   z.strictObject({ version: z.literal(1), scope: z.literal("status") }),
+  z.strictObject({ version: z.literal(1), scope: z.literal("projects"),
+    request: z.strictObject({ version:z.literal(1), op:z.literal("list") }) }),
   z.strictObject({ version: z.literal(1), scope: z.enum(["inference", "investigation"]),
     request: z.record(z.string(), z.unknown()) }),
 ]);
 
 /** 描述文件只做定位。目录和独立 socket 均限制为当前账户，业务请求继续走原有校验及撤权逻辑。 */
 export async function startLocalCli(home: string, version: string, analysis: InferenceHost, coding: InvestigationHost,
-  development = false, startup?: ReturnType<typeof cliStartup>) {
+  development = false, startup?: ReturnType<typeof cliStartup>, links?: DesktopLinks) {
   const directory = join(home, development ? ".hcode-gworkloop-dev" : ".hcode-gworkloop");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const info = lstatSync(directory);
@@ -28,6 +45,7 @@ export async function startLocalCli(home: string, version: string, analysis: Inf
     const parsed = frame.safeParse(raw);
     if (!parsed.success) return failure("invalid_request");
     const input = parsed.data;
+    if (input.scope === "projects") return links ? projectList(links.catalog()) : failure("unavailable");
     // 等待对应能力完成重启校验，避免客户端把尚未就绪当成用户撤权。
     if (startup) {
       if (input.scope !== "investigation") await startup.light.ready();
@@ -45,6 +63,14 @@ export async function startLocalCli(home: string, version: string, analysis: Inf
       };
     }
     if ("token" in input.request) return failure("invalid_request");
+    if (input.scope === "investigation" && input.request.op === "open") {
+      const { version, op, ...target } = input.request;
+      if (version !== 1 || !links) return taskFailure("unavailable");
+      const session = coding.sessionTarget(target);
+      if (!session) return taskFailure("not_found");
+      links.focus(session);
+      return { ok: true, version: 1, opened: true };
+    }
     return input.scope === "inference"
       ? analysis.localRequest(input.request, signal)
       : coding.localRequest(input.request);

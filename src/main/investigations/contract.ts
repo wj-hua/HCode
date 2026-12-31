@@ -36,6 +36,12 @@ const success = { ok: z.literal(true), version };
 export const statusSchema = z.strictObject({ ...success, revision: identifier, projectPath: z.null(), allowFix: z.boolean(),
   allowDiagnose: z.literal(false).optional(),
 }).refine(status => status.allowDiagnose !== false || status.allowFix);
+// 仅同账号桌面 CLI 支持目录与跳转。传统授权套接字不增加入口。
+export const projectsSchema = z.strictObject({ ...success, projects: z.array(z.strictObject({
+  directory: projectPath, name: z.string().min(1).max(256),
+})) });
+export const openSchema = get.extend({sessionId: identifier});
+export const openedSchema = z.strictObject({ ...success, opened: z.literal(true) });
 const state = z.enum(["running", "succeeded", "failed", "cancelled", "unknown"]);
 export type InvestigationState = z.infer<typeof state>;
 

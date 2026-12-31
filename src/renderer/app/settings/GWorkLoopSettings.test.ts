@@ -31,7 +31,7 @@ it("HCode CLI 设置面向本机调用方，不把某一个客户端当作请求
   expect(settings).toContain("重启后自动恢复");
   expect(settings).toContain("修复权限仅本次有效");
   expect(settings).toContain("调用指南");
-  for (const command of ["status", "inference run", "investigation status", "investigation send", "investigation get"]) {
+  for (const command of ["status", "inference run", "investigation status", "investigation send", "investigation get", "projects list", "investigation open"]) {
     expect(settings).toContain(`hcode ${command} --json`);
   }
   expect(settings).toContain("查询不消耗模型额度");

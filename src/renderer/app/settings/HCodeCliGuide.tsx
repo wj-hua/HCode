@@ -24,6 +24,7 @@ function createExamples() {
     }),
     send: withInput("investigation send", { ...task, policy: "diagnose_first", text: "只读排查保存失败的原因。" }),
     get: withInput("investigation get", task),
+    open: withInput("investigation open", { ...task, sessionId: "替换为回执中的会话号" }),
   };
 }
 
@@ -88,7 +89,9 @@ export function HCodeCliGuide() {
         <p>程序调用时，通过标准输入传入一行 JSON，从标准输出读取一行结果。每次新请求使用新的 requestId，可用 uuidgen 生成。</p>
       </section>
       <section className="space-y-2 border-t border-border/60 pt-4">
-        <h4 className="font-semibold text-foreground">只读排查</h4>
+        <h4 className="font-semibold text-foreground">项目与排查</h4>
+        <p>同一系统账号下的本机程序可查询手动添加的项目名和根目录，无需启用模型。不会返回会话列表或消息。</p>
+        <Command label="项目目录查询" command="hcode projects list --json" />
         <p>先查询编码权限，记下 revision。若 allowDiagnose 为 false，请换用支持只读排查的来源。</p>
         <Command label="编码权限查询命令" command="hcode investigation status --json" />
         <p>先在编辑器中将 revision 和 projectPath 替换为上一步的版本和项目绝对路径。执行 send 会创建会话并消耗额度。</p>
@@ -96,6 +99,8 @@ export function HCodeCliGuide() {
         <h5 className="pt-2 font-semibold text-foreground">查询结果与续接</h5>
         <p>用原请求的版本、目录和请求号查询。running 表示仍在处理，超时后先查询，避免重复发送。</p>
         <Command label="回执查询示例" command={examples.get} />
+        <p>使用同一授权、目录、请求号和回执中的会话号，在桌面打开对应排查会话。不会发起新任务。</p>
+        <Command label="打开排查会话" command={examples.open} />
         <p>状态为 succeeded 后，在同一项目的新 send 请求中加入 resumeSessionId，值取自回执的 sessionId。保持原策略并更换请求号。</p>
         <p>需要写入时，单独开启修复，新建策略为 fix_ready 的任务。每次修复和续接都需在 HCode 确认。</p>
       </section>
