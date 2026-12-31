@@ -22,7 +22,9 @@ async function setup() {
   const run = vi.fn(async () => ({ state: "succeeded" as const, sessionId: "native", sessionKey: "key", summary: "完成" }));
   const coding = new InvestigationHost({ready:()=>true,capabilities:async()=>({}),projectIdentity:()=>home,occupied:()=>false,run},
     "/tmp", approve);
-  const {close} = await startLocalCli(home, "test", analysis, coding);
+  const focus=vi.fn();
+  const catalog=vi.fn(()=>[home,home,join(home,"界面 项目")]);
+  const {close} = await startLocalCli(home, "test", analysis, coding, false, undefined, {catalog,focus});
   cleanup.push(() => { close(); analysis.revoke(); coding.revoke(); });
   const cli = (args:string[], body?:object, env = {}) => new Promise<any>((resolve,reject)=>{
     const child = execFile(process.execPath, ["scripts/hcode.mjs",...args,"--json"], {env:{HOME:home,...env}},
@@ -36,7 +38,7 @@ async function setup() {
       });
     child.stdin!.end(body ? JSON.stringify(body) : "");
   });
-  return {home,analysis,coding,cli,approve,run};
+  return {home,analysis,coding,cli,approve,run,catalog,focus};
 }
 
 it("未配置令牌时自动发现，仅返回已启用能力，撤权与重新启用实时生效",async()=>{
@@ -190,4 +192,33 @@ it("合批须单独协商并绑定授权，单次调用只接受顺序完整且�
     expect(await send(items)).toMatchObject({code:"invalid_response"});
   }
   expect(readFileSync(marker,"utf8").trim().split("\n")).toHaveLength(4);
+},15000);
+
+it("仅按需返回手动项目名和目录，跳转只能指向原授权原目录的已登记回执",async()=>{
+  const {home,coding,cli,run,catalog,focus}=await setup();
+  await cli(["status"]);
+  expect(catalog).not.toHaveBeenCalled();
+  expect(await cli(["projects","list"])).toEqual({ok:true,version:1,projects:[
+    {name:home.split("/").at(-1),directory:home},{name:"界面 项目",directory:join(home,"界面 项目")},
+  ]});
+  catalog.mockReturnValueOnce([]);
+  expect((await cli(["projects","list"])).projects).toEqual([]);
+  catalog.mockReturnValueOnce(Array.from({length: 1000},(_,index)=>join(home,"folder"+index,"x".repeat(70))));
+  expect(await cli(["projects","list"])).toMatchObject({ok:false,code:"unavailable"});
+  expect(run).not.toHaveBeenCalled();
+  const {revision}=await coding.enable({source:"codex",model:"demo",allowFix:false});
+  const target={revision,projectPath:home,requestId:randomUUID()};
+  const open=(patch:object={})=>cli(["investigation","open"],{...target,sessionId:"native",...patch});
+  expect((await open()).ok).toBe(false);
+  expect((await cli(["investigation","send"],{...target,policy:"diagnose_first",text:"测试"})).ok).toBe(true);
+  for(const patch of [{sessionId:"other"},{projectPath:"/tmp"},{requestId:randomUUID()},{revision:"old"},{text:"extra"}]){
+    expect((await open(patch)).ok).toBe(false);
+  }
+  expect(focus).not.toHaveBeenCalled();
+  expect(await open()).toEqual({ok:true,version:1,opened:true});
+  expect(focus).toHaveBeenCalledWith({projectPath:home,sessionId:"native",agent:"codex"});
+  coding.revoke(home);
+  expect((await open()).ok).toBe(false);
+  expect(focus).toHaveBeenCalledTimes(1);
+  expect(run).toHaveBeenCalledTimes(1);
 },15000);

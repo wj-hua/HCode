@@ -125,6 +125,16 @@ async function main(signal) {
   if (command === "status" && op === "--json" && process.argv.length === 4) {
     return exchange(await desktopSocket(), { version: 1, scope: "status" }, overview, signal);
   }
+  if (command === "projects" && op === "list" && flag === "--json" && process.argv.length === 5) {
+    return exchange(await desktopSocket(), { version: 1, scope: command, op }, investigation.projectsSchema, signal);
+  }
+  if (command === "investigation" && op === "open" && flag === "--json" && process.argv.length === 5) {
+    let request;
+    try { request = await readInput(investigation.openSchema, signal); }
+    catch { return failure("invalid_request"); }
+    return exchange(await desktopSocket(), { version:1, scope:command, op, ...request },
+      investigation.openedSchema, signal, investigation.failureSchema);
+  }
   const session = command === "investigation";
   const valid = session ? ["status", "send", "get"].includes(op) :
     command === "inference" && ["status", "models", "run"].includes(op);

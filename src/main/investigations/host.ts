@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { CODING_SOURCES, type WorkLoopCli, type WorkLoopCodingSource } from "../../shared/inference.js";
 import type { InvestigationConfig, InvestigationGrant, InvestigationStatus } from "../../shared/investigations.js";
+import { openSchema } from "./contract.js";
 import { listenPrivate } from "../inference/socket.js";
 import { issueToken, matchesToken } from "../util/localCredential.js";
 import type { InvestigationRunner } from "./sessionRunner.js";
@@ -134,6 +135,17 @@ export class InvestigationHost {
     if (!identity) return null;
     if (previous?.identity === identity) return previous;
     return { identity, receipts: previous?.receipts ?? new Map(), sessions: new Map() };
+  }
+
+  /** 只允许当前授权内登记的请求跳转。客户端提供的会话号只做比对，实际目标来自宿主回执。 */
+  sessionTarget(raw: unknown) {
+    const auth = this.active;
+    const parsed = openSchema.safeParse(raw);
+    if (!auth || !parsed.success || !this.runner.ready() || auth.status.revision !== parsed.data.revision) return;
+    const { projectPath, requestId, sessionId } = parsed.data;
+    const receipt = this.projectTasks(auth, projectPath)?.receipts.get(requestId.toLowerCase());
+    if (receipt?.sessionId !== sessionId) return;
+    return { projectPath, agent: auth.status.source, sessionId: receipt.sessionId };
   }
 
   /** 同账号入口沿用原协议，调用方不能注入凭据、绕过策略或指定模型。 */
