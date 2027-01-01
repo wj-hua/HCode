@@ -1,69 +1,21 @@
-// 单个 API 提供商的新增与编辑。只有显式探测才访问端点，编辑期间不把凭据写入全局状态。
-import { useState } from "react";
+// 桌面提供商编辑表单。密钥与确认仅属于当前编辑器，切换页面即释放。
 import { ArrowLeft, RefreshCw } from "lucide-react";
-import { API_PROTOCOLS, type ApiChannel, type ApiModel } from "@hcode/shared/apiChannels";
+import { API_PROTOCOLS, type ApiChannel } from "@hcode/shared/apiChannels";
 import { Button } from "@/components/ui/button.js";
-import { hcode } from "../bridge";
-import { errorMessage } from "../store/appStore";
+import { HttpProviderConfirmation } from "./HttpProviderConfirmation";
 import { ApiModelPicker } from "./ApiModelPicker";
 import { ApiModelRows } from "./ApiModelRows";
-import { apiField, editableModels, offlineModels, presetDraft, presets } from "./apiModelDraft";
+import { apiField, offlineModels, presets } from "./apiModelDraft";
+import { useApiProviderEditor, type ProviderEditorProps } from "./useApiProviderEditor";
 
-interface Props {
-  current?: ApiChannel;
-  channels: ApiChannel[];
-  onCancel: () => void;
-  onSaved: (items: ApiChannel[]) => Promise<void>;
-}
-export function ApiProviderEditor({ current, channels, onCancel, onSaved }: Props) {
-  const [draft, setDraft] = useState(() => current ?? presetDraft(""));
-  const [preset, setPreset] = useState("");
-  const offline = offlineModels(draft, preset);
-  const [source, setSource] = useState<"online" | "offline">("online");
-  const [models, setModels] = useState<ApiModel[]>(() => editableModels(draft));
-  const [catalog, setCatalog] = useState<string[]>();
-  const [secret, setSecret] = useState("");
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
-
-  /** 切换密钥接收方时清空凭据和旧模型，避免把上一家渠道的设置带过去。 */
-  function choose(id: string) {
-    setPreset(id);
-    setSecret("");
-    setModels([]);
-    setError("");
-    setDraft(presetDraft(id));
-  }
-
-  /** 探测不依赖未完成的手动行。更新列表前保持原草稿，保存时统一校验。 */
-  async function submit(action: "discover" | "save") {
-    if (busy) return;
-    setError("");
-    if (!current && channels.some((channel) => channel.id === draft.id))
-      return setError("提供商 ID 已存在，请更换 ID 或返回列表编辑");
-    if (!draft.id || !draft.baseURL.trim()) return setError("请填写提供商 ID 和基础 URL");
-    if (!current && !secret.trim()) return setError("请输入 API Key");
-    const rows = action === "save" ? models : [];
-    const ids = rows.map((item) => item.id);
-    if (action === "save" && (!ids.length || ids.includes("") || new Set(ids).size !== ids.length))
-      return setError("请至少添加一个模型，模型 ID 不能为空或重复");
-    const input = { ...draft, name: draft.name.trim() || draft.id, models: ids, options: rows, apiKey: secret || undefined };
-    setBusy(action);
-    try {
-      if (action === "discover") {
-        setSource("online");
-        setCatalog(await hcode.invoke("channels:discover", input));
-      } else {
-        const items = await hcode.invoke("channels:save", input);
-        setSecret("");
-        await onSaved(items);
-      }
-    } catch (reason) {
-      setError(errorMessage(reason));
-    } finally {
-      setBusy("");
-    }
-  }
+export function ApiProviderEditor(props: ProviderEditorProps) {
+  const { current, onCancel } = props;
+  const {
+    draft, changeDraft, preset, choose, secret, setSecret, models, setModels,
+    catalog, offline, showTemplate, closeCatalog, busy, error, submit,
+    insecure, pending, confirmHttp, cancelHttp,
+  } = useApiProviderEditor(props);
+  const template = offlineModels(draft, preset);
   return (
     <fieldset className="min-w-0 space-y-4 text-ui-sm" disabled={!!busy}>
       <div className="flex items-center gap-2">
@@ -88,25 +40,24 @@ export function ApiProviderEditor({ current, channels, onCancel, onSaved }: Prop
             </select>
           </label>
         )}
-        <ProviderFields draft={draft} existing={!!current} change={setDraft} secret={secret} setSecret={setSecret} />
+        <ProviderFields draft={draft} existing={!!current} change={changeDraft} secret={secret} setSecret={setSecret} />
         <p className="text-ui-xs text-foreground-subtle">
-          {current && "密钥留空沿用已保存的密钥。"}获取可用模型会向上方地址发送密钥，请核对域名和服务区域。
+          {current && "密钥留空沿用已保存的密钥。"}
+          {insecure
+            ? "HTTP 会明文传输 API Key 和对话内容，请仅在可信内网中使用。"
+            : "获取可用模型会向上方地址发送密钥，请核对域名和服务区域。"}
         </p>
         <div className="flex flex-wrap justify-end gap-2">
-          {offline && (
+          {template && (
             <Button
               variant="outline"
               size="sm"
-              onClick={() => {
-                setError("");
-                setSource("offline");
-                setCatalog(offline);
-              }}
+              onClick={() => showTemplate(template)}
             >
-              从模板选择（{offline.length}）
+              从模板选择（{template.length}）
             </Button>
           )}
-          <Button variant="outline" size="sm" onClick={() => void submit("discover")}>
+          <Button variant="outline" size="sm" onClick={(event) => void submit("discover", event.currentTarget)}>
             <RefreshCw className={busy === "discover" ? "animate-spin motion-reduce:animate-none" : ""} />
             {busy === "discover" ? "获取中…" : "获取可用模型"}
           </Button>
@@ -116,14 +67,14 @@ export function ApiProviderEditor({ current, channels, onCancel, onSaved }: Prop
         <ApiModelPicker
           models={models}
           catalog={catalog}
-          offline={source === "offline"}
-          onClose={(rows) => {
-            if (rows) setModels(rows);
-            setCatalog(undefined);
-          }}
+          offline={offline}
+          onClose={closeCatalog}
         />
       ) : (
         <ApiModelRows models={models} onChange={setModels} />
+      )}
+      {pending && (
+        <HttpProviderConfirmation pending={pending} onCancel={cancelHttp} onConfirm={confirmHttp} />
       )}
       {error && (
         <p role="alert" className="break-words text-destructive">
@@ -135,7 +86,7 @@ export function ApiProviderEditor({ current, channels, onCancel, onSaved }: Prop
           <Button variant="outline" onClick={onCancel}>
             取消
           </Button>
-          <Button onClick={() => void submit("save")}>{busy === "save" ? "保存中…" : "保存提供商"}</Button>
+          <Button onClick={(event) => void submit("save", event.currentTarget)}>{busy === "save" ? "保存中…" : "保存提供商"}</Button>
         </div>
       )}
     </fieldset>
@@ -194,10 +145,7 @@ function ProviderFields({ draft, existing, change, secret, setSecret }: Fields) 
             disabled={existing}
             placeholder={draft.protocol === "gemini" ? "https://example.com/v1beta" : "https://example.com/v1"}
             value={draft.baseURL}
-            onChange={(event) => {
-              setSecret("");
-              change({ ...draft, baseURL: event.target.value });
-            }}
+            onChange={(event) => change({ ...draft, baseURL: event.target.value })}
           />
         </label>
       </div>

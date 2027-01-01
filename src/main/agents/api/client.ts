@@ -15,6 +15,15 @@ type Route = ApiChannel & { apiKey: string };
 export class ApiRequestError extends Error {}
 export class ApiStreamError extends ApiRequestError {}
 
+/** 按状态码提示可操作的检查项，避免服务端正文泄露密钥。 */
+function discoveryFailure(status: number) {
+  const prefix = "获取模型失败（HTTP " + status + "）";
+  if (status === 401) return prefix + "，请检查 API Key 是否正确或已过期";
+  if (status === 403) return prefix + "，请检查 API Key 的访问权限和服务端限制";
+  if (status === 404) return prefix + "，请检查基础 URL 是否包含版本路径（如 /v1），或手动填写模型 ID";
+  return prefix + "，可手动填写模型 ID";
+}
+
 export async function discover(channel: Route) {
   const { protocol, apiKey, baseURL } = channel;
   const headers = new Headers();
@@ -25,10 +34,10 @@ export async function discover(channel: Route) {
   else headers.set("Authorization", "Bearer " + apiKey);
   const response = await fetch(baseURL + "/models", { headers, redirect: "error", signal: AbortSignal.timeout(12000) }).catch(
     () => {
-      throw Error("无法连接模型目录，请检查地址和网络");
+      throw Error("无法连接模型目录，请检查基础 URL 的协议、主机、端口和网络连接");
     },
   );
-  if (!response.ok) throw Error("获取模型失败（HTTP " + response.status + "），可手动填写模型 ID");
+  if (!response.ok) throw Error(discoveryFailure(response.status));
   const body: unknown = await response.json().catch(() => null);
   const result =
     protocol === "gemini"

@@ -12,11 +12,35 @@ const input = {
   efforts: ["high"],
   contextWindow: 10000,
 };
-it("拒绝无加密远端、URL 凭据、重复模型和不存在的渠道，禁止换端点继承密钥", () => {
-  for (const baseURL of ["bad-url", "http://example.invalid", "https://user@example.invalid", "https://example.invalid/?key=test"]) {
-    expect(() => parseChannel({ ...input, baseURL })).toThrow("请检查");
+it("地址错误、提供商 ID、重复模型和窗口大小分别提示，不回显凭据", () => {
+  for (const baseURL of ["bad-url", "ftp://example.invalid", "http://example.invalid/#", "https://user@example.invalid", "https://example.invalid/?key=test"]) {
+    expect(() => parseChannel({ ...input, baseURL })).toThrow("基础 URL");
   }
-  expect(() => parseChannel({ ...input, models: ["flash", "flash"] })).toThrow();
+  expect(() => parseChannel({ ...input, id: "Invalid Name" })).toThrow("提供商 ID");
+  expect(() => parseChannel({ ...input, models: ["flash", "flash"] })).toThrow("模型 ID 不能重复");
+  expect(() => parseChannel({ ...input, options: [{ id: "flash", contextWindow: 0 }] })).toThrow("第 1 个模型的上下文窗口");
+  expect(() => parseChannel({ ...input, options: [{ id: "flash", maxOutputTokens: -1 }] })).toThrow("最大输出");
+  expect(() => parseChannel({ ...input, models: ["bad name"] })).toThrow("第 1 个模型的 ID");
+});
+
+it("HTTP 获取和保存只接受当前地址的确认，HTTPS 和回环地址无需确认", () => {
+  const baseURL = "http://gateway.invalid:18082/v1";
+  for (const discovery of [true, false]) {
+    const draft = { ...input, baseURL, models: discovery ? [] : input.models };
+    expect(() => parseChannel(draft, undefined, discovery)).toThrow("确认 HTTP");
+    for (const confirmedHttpURL of [baseURL + "/other", baseURL.replace("18082", "80"), baseURL.replace("gateway", "other")]) {
+      expect(() => parseChannel({ ...draft, confirmedHttpURL }, undefined, discovery)).toThrow("确认 HTTP");
+    }
+    const approved = parseChannel({ ...draft, baseURL: baseURL + "/", confirmedHttpURL: baseURL }, undefined, discovery);
+    expect(approved).toEqual(draft);
+  }
+  for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
+    const local = "http://" + host + ":8080/v1";
+    expect(parseChannel({ ...input, baseURL: local }).baseURL).toBe(local);
+  }
+});
+
+it("拒绝不存在的渠道，禁止换端点继承密钥", () => {
   const saved = parseChannel(input);
   expect(() => resolveChannel([saved], "two/flash")).toThrow();
   expect(() => parseChannel({ ...input, baseURL: "https://other.invalid" }, saved)).toThrow();

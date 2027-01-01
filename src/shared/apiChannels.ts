@@ -36,7 +36,20 @@ export function modelConfig(channel: ApiChannel, id: string) {
   };
 }
 
-export type ChannelDraft = ApiChannel & { apiKey?: string };
+/** 仅桌面草稿携带已核对的完整地址。确认不能跨地址复用，也不写入渠道目录。 */
+export type ChannelDraft = ApiChannel & { apiKey?: string; confirmedHttpURL?: string };
+
+/** 弹窗展示与实际请求使用同一规范地址，禁止把网址中的凭据、查询参数或片段带进提示和请求。 */
+export function providerEndpoint(input: string) {
+  const value = input.trim();
+  const url = URL.parse(value);
+  if (!url || !/^https?:\/\/[^/\\]/i.test(value) || !url.hostname)
+    return { error: "基础 URL 格式无效，请检查 http:// 或 https:// 前缀、主机名和端口" };
+  if (url.username || url.password) return { error: "基础 URL 不能包含用户名或密码，请在 API Key 栏填写密钥" };
+  if (url.href.includes("?") || url.href.includes("#")) return { error: "基础 URL 不能包含查询参数或 # 片段" };
+  const loopback = ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
+  return { href: url.href.replace(/\/+$/, ""), requiresConfirmation: url.protocol === "http:" && !loopback };
+}
 
 const RECENT_API_LIMIT = 3;
 

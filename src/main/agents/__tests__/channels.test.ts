@@ -184,6 +184,42 @@ it.each([
   expect(onProgress).not.toHaveBeenCalledWith(expect.objectContaining({ outputTokens: expect.any(Number) }));
 });
 
+it("内网 HTTP 先确认再获取和保存，重开后沿用已保存地址，列表不包含确认字段和密钥", async () => {
+  const root = mkdtempSync(join(tmpdir(), "api-http-"));
+  const open = () => new ChannelStore(join(root, "store"), {
+    isEncryptionAvailable: () => true,
+    encryptString: (text) => Buffer.from(text).reverse(),
+    decryptString: (buffer) => buffer.reverse().toString(),
+  });
+  const store = open();
+  const baseURL = "http://gateway.invalid:18082/v1";
+  const draft = { ...channel, baseURL };
+  const service = vi.fn(async () => Response.json({ data: [{ id: "test" }] }));
+  vi.stubGlobal("fetch", service);
+  try {
+    expect(() => store.prepare(draft, true)).toThrow("确认 HTTP");
+    expect(() => store.save(draft)).toThrow("确认 HTTP");
+    expect(store.list()).toEqual([]);
+    const approved = { ...draft, confirmedHttpURL: baseURL };
+    await expect(discover(store.prepare({ ...approved, models: [] }, true))).resolves.toEqual(["test"]);
+    expect(service).toHaveBeenCalledWith(baseURL + "/models", expect.objectContaining({ redirect: "error" }));
+    expect(store.list()).toEqual([]);
+    const [saved] = store.save(approved);
+    expect(saved).not.toHaveProperty("apiKey");
+    expect(saved).not.toHaveProperty("confirmedHttpURL");
+    expect(open().prepare(saved!, true).apiKey).toBe(channel.apiKey);
+    expect(open().resolve("local/test").channel.baseURL).toBe(baseURL);
+    expect(() => store.save({ ...approved, baseURL: baseURL + "/other", confirmedHttpURL: baseURL + "/other" })).toThrow("已有渠道");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it.each([[401, "API Key"], [403, "权限"], [404, "基础 URL"]] as const)("获取模型时 HTTP %i 提示具体检查项", async (status, hint) => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status }));
+  await expect(discover(channel)).rejects.toThrow(hint);
+});
+
 it("桌面凭据不随渠道或远程接口回传，重开沿用原 ID 且不跨渠道重放", async () => {
   const root = mkdtempSync(join(tmpdir(), "api-history-"));
   const dir = join(root, "sessions");
